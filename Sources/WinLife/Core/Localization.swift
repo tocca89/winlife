@@ -37,6 +37,30 @@ nonisolated func L(_ key: String, _ args: CVarArg...) -> String {
 
 // en, es, fr, de, pt
 nonisolated private let translations: [String: [String]] = [
+    // Editor round 3
+    "%d × %d px · Invio per ritagliare": ["%d × %d px · Return to crop", "%d × %d px · Intro para recortar", "%d × %d px · Entrée pour recadrer", "%d × %d px · Return zum Zuschneiden", "%d × %d px · Return para recortar"],
+    "Cerco dati personali…": ["Looking for personal data…", "Buscando datos personales…", "Recherche de données personnelles…", "Suche nach persönlichen Daten…", "Procurando dados pessoais…"],
+    "Colore sotto il cursore": ["Color under the pointer", "Color bajo el puntero", "Couleur sous le pointeur", "Farbe unter dem Zeiger", "Cor sob o ponteiro"],
+    "Colore, spessore e stile": ["Color, width and style", "Color, grosor y estilo", "Couleur, épaisseur et style", "Farbe, Stärke und Stil", "Cor, espessura e estilo"],
+    "Copia anche negli appunti": ["Also copy to the clipboard", "Copiar también al portapapeles", "Copier aussi dans le presse-papiers", "Auch in die Zwischenablage kopieren", "Copiar também para a área de transferência"],
+    "Dimensioni dell'immagine": ["Image size", "Tamaño de la imagen", "Taille de l'image", "Bildgröße", "Tamanho da imagem"],
+    "File salvato: clic per mostrarlo nel Finder": ["File saved: click to show it in Finder", "Archivo guardado: haz clic para mostrarlo en el Finder", "Fichier enregistré : cliquez pour l'afficher dans le Finder", "Datei gesichert: klicken, um sie im Finder zu zeigen", "Arquivo salvo: clique para mostrá-lo no Finder"],
+    "Fissa sullo schermo": ["Pin on screen", "Fijar en pantalla", "Épingler à l'écran", "Auf dem Bildschirm anheften", "Fixar na tela"],
+    "Già salvato: %@": ["Already saved: %@", "Ya guardado: %@", "Déjà enregistré : %@", "Bereits gesichert: %@", "Já salvo: %@"],
+    "Nascondi dati personali": ["Hide personal data", "Ocultar datos personales", "Masquer les données personnelles", "Persönliche Daten verbergen", "Ocultar dados pessoais"],
+    "Nascosti %d elementi": ["%d items hidden", "%d elementos ocultos", "%d éléments masqués", "%d Elemente verborgen", "%d itens ocultos"],
+    "Nessun dato personale trovato": ["No personal data found", "No se encontraron datos personales", "Aucune donnée personnelle trouvée", "Keine persönlichen Daten gefunden", "Nenhum dado pessoal encontrado"],
+    "Non salvato": ["Not saved", "No guardado", "Non enregistré", "Nicht gesichert", "Não salvo"],
+    "Ogni cattura viene salvata subito nella cartella; le modifiche nell'editor aggiornano lo stesso file.": ["Every capture is saved to the folder right away; edits in the editor update the same file.", "Cada captura se guarda en la carpeta al instante; los cambios en el editor actualizan el mismo archivo.", "Chaque capture est enregistrée tout de suite dans le dossier ; les modifications dans l'éditeur mettent à jour le même fichier.", "Jede Aufnahme wird sofort im Ordner gesichert; Änderungen im Editor aktualisieren dieselbe Datei.", "Cada captura é salva na pasta na hora; as edições no editor atualizam o mesmo arquivo."],
+    "Ritaglia/Seleziona": ["Crop/Select", "Recortar/Seleccionar", "Recadrer/Sélectionner", "Zuschneiden/Auswählen", "Recortar/Selecionar"],
+    "Ritagliata": ["Cropped", "Recortada", "Recadrée", "Zugeschnitten", "Recortada"],
+    "Salva automaticamente ogni screenshot": ["Save every screenshot automatically", "Guardar automáticamente cada captura", "Enregistrer automatiquement chaque capture", "Jedes Bildschirmfoto automatisch sichern", "Salvar cada captura automaticamente"],
+    "Salva le catture Retina a 1x": ["Save Retina captures at 1x", "Guardar las capturas Retina a 1x", "Enregistrer les captures Retina en 1x", "Retina-Aufnahmen in 1x sichern", "Salvar capturas Retina em 1x"],
+    "Salva": ["Save", "Guardar", "Enregistrer", "Sichern", "Salvar"],
+    "Salvataggio…": ["Saving…", "Guardando…", "Enregistrement…", "Sichern…", "Salvando…"],
+    "Trascina l'immagine in un'altra app": ["Drag the image into another app", "Arrastra la imagen a otra app", "Faites glisser l'image dans une autre app", "Bild in eine andere App ziehen", "Arraste a imagem para outro app"],
+    "Zoom: clic per alternare adatta / 100 %": ["Zoom: click to switch fit / 100 %", "Zoom: clic para alternar ajustar / 100 %", "Zoom : cliquez pour basculer ajuster / 100 %", "Zoom: klicken für Einpassen / 100 %", "Zoom: clique para alternar ajustar / 100 %"],
+    "⌘S per salvare": ["⌘S to save", "⌘S para guardar", "⌘S pour enregistrer", "⌘S zum Sichern", "⌘S para salvar"],
     // Menu bar icons + editor round 2
     "Con l'icona spenta restano la scorciatoia e il menu di WinLife. Sui MacBook con notch le icone possono sparire quando la barra dei menu è piena.": ["With the icon off, the shortcut and the WinLife menu still work. On MacBooks with a notch, icons can disappear when the menu bar is full.", "Con el icono desactivado siguen funcionando el atajo y el menú de WinLife. En los MacBook con notch, los iconos pueden desaparecer cuando la barra de menús está llena.", "Sans l'icône, le raccourci et le menu WinLife restent disponibles. Sur les MacBook avec encoche, les icônes peuvent disparaître quand la barre des menus est pleine.", "Ohne Symbol bleiben der Kurzbefehl und das WinLife-Menü verfügbar. Auf MacBooks mit Notch können Symbole verschwinden, wenn die Menüleiste voll ist.", "Com o ícone desligado, o atalho e o menu do WinLife continuam disponíveis. Em MacBooks com notch, os ícones podem sumir quando a barra de menus está cheia."],
     "Copia hex": ["Copy Hex", "Copiar hex", "Copier l'hex", "Hex kopieren", "Copiar hex"],
