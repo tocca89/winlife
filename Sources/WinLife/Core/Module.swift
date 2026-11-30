@@ -42,6 +42,8 @@ final class ModuleRegistry {
     /// Add a module here: one line per module.
     let all: [any WinLifeModule] = [
         FileConverterModule(),
+        WindowSnapModule(),
+        AlwaysOnTopModule(),
     ]
 
     /// Modules currently running.
