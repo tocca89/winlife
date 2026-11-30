@@ -43,6 +43,8 @@ final class ModuleRegistry {
     let all: [any WinLifeModule] = [
         FileConverterModule(),
         SystemMonitorModule(),
+        ClipboardModule(),
+        ColorPickerModule(),
     ]
 
     /// Modules currently running.
