@@ -99,13 +99,23 @@ nonisolated enum ScreenCapture {
         let scale = CGFloat(filter.pointPixelScale)
         let config = SCStreamConfiguration()
         config.ignoreShadowsSingleWindow = !includeShadow
-        // contentRect includes the shadow margin; without the shadow only the window frame is drawn.
-        let size = includeShadow ? filter.contentRect.size : w.frame.size
-        config.width = Int((size.width * scale).rounded())
-        config.height = Int((size.height * scale).rounded())
         config.showsCursor = false
         config.captureResolution = .best
+        guard includeShadow else {
+            config.width = Int((w.frame.width * scale).rounded())
+            config.height = Int((w.frame.height * scale).rounded())
+            let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            return (img, scale)
+        }
+        // The shadow extends beyond the window frame, and `contentRect` does NOT include it: sizing the buffer to
+        // it squeezed the shadowed window by ~9 % and blurred the text. Capture into a larger buffer without
+        // scaling, then trim the transparent margin, so every window pixel stays 1:1.
+        let margin: CGFloat = 120
+        config.width = Int(((w.frame.width + 2 * margin) * scale).rounded())
+        config.height = Int(((w.frame.height + 2 * margin) * scale).rounded())
+        config.scalesToFit = false
+        config.backgroundColor = .clear
         let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        return (img, scale)
+        return (ShotGeometry.trimmingTransparentEdges(img) ?? img, scale)
     }
 }

@@ -337,3 +337,10 @@ private func syntheticPage(width: Int, height: Int) -> GrayBitmap {
     #expect(ShapeGeometry.pixelBlock(for: CGRect(x: 0, y: 0, width: 60, height: 40)) == 12)
     #expect(ShapeGeometry.pixelBlock(for: CGRect(x: 0, y: 0, width: 800, height: 400)) == 50)
 }
+
+@Test func opaqueBoundsFindsTheShadowedWindow() {
+    // 10×8 image, opaque pixels from (2,1) to (6,5).
+    let box = ShotGeometry.opaqueBounds(width: 10, height: 8) { x, y in (2...6).contains(x) && (1...5).contains(y) ? 255 : 0 }
+    #expect(box == CGRect(x: 2, y: 1, width: 5, height: 5))
+    #expect(ShotGeometry.opaqueBounds(width: 4, height: 4) { _, _ in 0 } == nil)
+}

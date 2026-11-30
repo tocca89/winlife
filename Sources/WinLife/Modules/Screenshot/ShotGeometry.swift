@@ -121,3 +121,36 @@ nonisolated struct RGBABitmap: Sendable {
         return ColorValue(r: Double(c.r) / 255, g: Double(c.g) / 255, b: Double(c.b) / 255)
     }
 }
+
+
+nonisolated extension ShotGeometry {
+    /// The image cropped to the bounding box of its non-transparent pixels (nil if fully transparent).
+    static func trimmingTransparentEdges(_ img: CGImage) -> CGImage? {
+        let w = img.width, h = img.height
+        guard w > 0, h > 0,
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = ctx.data else { return nil }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let px = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        guard let box = opaqueBounds(width: w, height: h, alpha: { x, y in px[(y * w + x) * 4 + 3] }) else { return nil }
+        // The context buffer is top-down (row 0 = top), matching CGImage.cropping's coordinates.
+        return img.cropping(to: box)
+    }
+
+    /// Bounding box (top-left origin) of pixels with alpha > 0.
+    static func opaqueBounds(width w: Int, height h: Int, alpha: (Int, Int) -> UInt8) -> CGRect? {
+        var minX = w, minY = h, maxX = -1, maxY = -1
+        for y in 0..<h {
+            for x in 0..<w where alpha(x, y) > 0 {
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+            }
+        }
+        guard maxX >= 0 else { return nil }
+        return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+    }
+}
