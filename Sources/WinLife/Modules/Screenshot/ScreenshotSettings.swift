@@ -2,52 +2,150 @@ import AppKit
 import Carbon
 import SwiftUI
 
-/// What happens right after a capture.
-enum AfterCapture: Int, CaseIterable, Identifiable {
-    case openEditor = 0, copyOnly = 1, saveOnly = 2
+/// Background of window captures (Shottr's "Window Screenshot Background").
+nonisolated enum WindowBackground: String, CaseIterable, Identifiable, Sendable {
+    /// Window with its shadow on the desktop wallpaper behind it.
+    case wallpaper
+    /// Shadow on a transparent background.
+    case transparent
+    /// Shadow on a solid color.
+    case solid
+    /// No shadow: just the window.
+    case trim
+    var id: String { rawValue }
+    var includesShadow: Bool { self != .trim }
+}
+
+/// What the floating thumbnail does when nobody touches it.
+nonisolated enum ThumbnailHide: Int, CaseIterable, Identifiable, Sendable {
+    case manual = 0, after5 = 5, after10 = 10, after30 = 30
     var id: Int { rawValue }
-    var title: String {
-        switch self {
-        case .openEditor: L("Apri l'editor")
-        case .copyOnly: L("Copia negli appunti")
-        case .saveOnly: L("Salva nella cartella")
+    /// Seconds before it slides away, nil = only the close button.
+    var delay: TimeInterval? { self == .manual ? nil : TimeInterval(rawValue) }
+}
+
+/// Auto-hide countdown of the floating thumbnail: hovering pauses it and leaves at least 2 s after the pointer
+/// leaves. Pure value, driven by a timer. Unit-tested.
+nonisolated struct ThumbnailTimer: Sendable {
+    let delay: TimeInterval?
+    private(set) var elapsed: TimeInterval = 0
+    static let graceAfterHover: TimeInterval = 2
+
+    init(_ hide: ThumbnailHide) { delay = hide.delay }
+
+    /// Advances the countdown; returns true when the thumbnail should hide.
+    mutating func tick(_ dt: TimeInterval, hovering: Bool) -> Bool {
+        guard let d = delay else { return false }
+        if hovering {
+            elapsed = min(elapsed, max(0, d - Self.graceAfterHover))
+            return false
+        }
+        elapsed += dt
+        return elapsed >= d
+    }
+}
+
+/// Settings from earlier versions → current ones. Pure, unit-tested.
+nonisolated enum ShotSettingsMigration {
+    /// Old "after capture" picker (0 editor, 1 copy only, 2 save only) + auto-save / auto-copy toggles
+    /// → the three "Mostra · Copia · Salva" checkboxes.
+    static func afterFlags(oldAction: Int?, autoSave: Bool?, autoCopy: Bool?) -> (show: Bool, copy: Bool, save: Bool) {
+        let action = oldAction ?? 0
+        return (action == 0, (autoCopy ?? true) || action == 1, (autoSave ?? true) || action == 2)
+    }
+
+    /// Old "include window shadow" toggle → window background.
+    static func windowBackground(oldShadow: Bool?) -> WindowBackground { (oldShadow ?? true) ? .transparent : .trim }
+
+    /// Writes the new keys from the old ones (only those not set yet). Old keys are left in place.
+    static func migrate(_ d: UserDefaults) {
+        if d.object(forKey: ShotPrefs.showKey) == nil || d.object(forKey: ShotPrefs.copyKey) == nil || d.object(forKey: ShotPrefs.saveKey) == nil {
+            let f = afterFlags(oldAction: d.object(forKey: ShotPrefs.afterKey) as? Int, autoSave: d.object(forKey: ShotPrefs.autoSaveKey) as? Bool,
+                               autoCopy: d.object(forKey: ShotPrefs.autoCopyKey) as? Bool)
+            if d.object(forKey: ShotPrefs.showKey) == nil { d.set(f.show, forKey: ShotPrefs.showKey) }
+            if d.object(forKey: ShotPrefs.copyKey) == nil { d.set(f.copy, forKey: ShotPrefs.copyKey) }
+            if d.object(forKey: ShotPrefs.saveKey) == nil { d.set(f.save, forKey: ShotPrefs.saveKey) }
+        }
+        if d.string(forKey: ShotPrefs.windowBgKey) == nil {
+            d.set(windowBackground(oldShadow: d.object(forKey: ShotPrefs.shadowKey) as? Bool).rawValue, forKey: ShotPrefs.windowBgKey)
         }
     }
 }
 
 /// Screenshot preferences (UserDefaults keys shared with the settings page's @AppStorage).
 enum ShotPrefs {
-    static let folderKey = "screenshot.folder"
-    static let afterKey = "screenshot.afterCapture"
-    static let shadowKey = "screenshot.windowShadow"
-    static let soundKey = "screenshot.sound"
-    static let fromTopKey = "screenshot.scrollFromTop"
-    static let autoSaveKey = "screenshot.autoSave"
-    static let autoCopyKey = "screenshot.autoCopy"
-    static let downscaleKey = "screenshot.downscaleRetina"
+    nonisolated static let folderKey = "screenshot.folder"
+    nonisolated static let soundKey = "screenshot.sound"
+    nonisolated static let fromTopKey = "screenshot.scrollFromTop"
+    nonisolated static let downscaleKey = "screenshot.downscaleRetina"
+    nonisolated static let windowBgKey = "screenshot.windowBackground"
+    nonisolated static let windowBgColorKey = "screenshot.windowBackgroundColor"
+    nonisolated static let scrollMaxKey = "screenshot.scrollMaxHeight"
+    nonisolated static let scrollSpeedKey = "screenshot.scrollSpeed"
+    nonisolated static let classicSelectorKey = "screenshot.classicSelector"
+    nonisolated static let magnifierKey = "screenshot.magnifier"
+    nonisolated static let showKey = "screenshot.after.show"
+    nonisolated static let copyKey = "screenshot.after.copy"
+    nonisolated static let saveKey = "screenshot.after.save"
+    nonisolated static let areaThumbnailKey = "screenshot.areaThumbnail"
+    nonisolated static let thumbnailHideKey = "screenshot.thumbnailHide"
+    // Earlier versions (read only by the migration).
+    nonisolated static let afterKey = "screenshot.afterCapture"
+    nonisolated static let shadowKey = "screenshot.windowShadow"
+    nonisolated static let autoSaveKey = "screenshot.autoSave"
+    nonisolated static let autoCopyKey = "screenshot.autoCopy"
+
+    private static var d: UserDefaults { .standard }
 
     static var defaultFolder: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/WinLife Screenshots", isDirectory: true)
     }
 
     static var folder: URL {
-        let s = UserDefaults.standard.string(forKey: folderKey) ?? ""
+        let s = d.string(forKey: folderKey) ?? ""
         return s.isEmpty ? defaultFolder : URL(fileURLWithPath: s, isDirectory: true)
     }
 
-    static var afterCapture: AfterCapture {
-        AfterCapture(rawValue: UserDefaults.standard.integer(forKey: afterKey)) ?? .openEditor
+    private static var migratedAfter: (show: Bool, copy: Bool, save: Bool) {
+        ShotSettingsMigration.afterFlags(oldAction: d.object(forKey: afterKey) as? Int, autoSave: d.object(forKey: autoSaveKey) as? Bool,
+                                         autoCopy: d.object(forKey: autoCopyKey) as? Bool)
     }
 
-    static var includeShadow: Bool { UserDefaults.standard.object(forKey: shadowKey) as? Bool ?? true }
-    static var playSound: Bool { UserDefaults.standard.object(forKey: soundKey) as? Bool ?? true }
-    static var scrollFromTop: Bool { UserDefaults.standard.object(forKey: fromTopKey) as? Bool ?? true }
-    /// Every capture is written to the folder right away, and edits update the same file.
-    static var autoSave: Bool { UserDefaults.standard.object(forKey: autoSaveKey) as? Bool ?? true }
-    /// Every capture (and the edited image, when the editor closes) goes to the clipboard too.
-    static var autoCopy: Bool { UserDefaults.standard.object(forKey: autoCopyKey) as? Bool ?? true }
+    /// "Mostra": open the editor (or the thumbnail) after a capture.
+    static var showAfter: Bool { d.object(forKey: showKey) as? Bool ?? migratedAfter.show }
+    /// "Copia": every capture (and the edited image when the editor closes) goes to the clipboard.
+    static var autoCopy: Bool { d.object(forKey: copyKey) as? Bool ?? migratedAfter.copy }
+    /// "Salva": every capture is written to the folder right away, and edits update the same file.
+    static var autoSave: Bool { d.object(forKey: saveKey) as? Bool ?? migratedAfter.save }
+
+    static var windowBackground: WindowBackground {
+        WindowBackground(rawValue: d.string(forKey: windowBgKey) ?? "")
+            ?? ShotSettingsMigration.windowBackground(oldShadow: d.object(forKey: shadowKey) as? Bool)
+    }
+    static var windowBackgroundColor: ColorValue { ColorValue(hex: d.string(forKey: windowBgColorKey) ?? "") ?? ColorValue(hex: "#2C2C2E")! }
+
+    static var playSound: Bool { d.object(forKey: soundKey) as? Bool ?? true }
+    static var scrollFromTop: Bool { d.object(forKey: fromTopKey) as? Bool ?? true }
+    /// Scrolling capture stops at this height (pixels).
+    static var scrollMaxHeight: Int { max(1000, d.object(forKey: scrollMaxKey) as? Int ?? 20_000) }
+    /// 0 (careful) … 1 (fast).
+    static var scrollSpeed: Double { min(1, max(0, d.object(forKey: scrollSpeedKey) as? Double ?? 0.6)) }
+    /// Classic selector: live screen, no freeze (faster). Advanced: frozen screen + magnifier.
+    static var classicSelector: Bool { d.bool(forKey: classicSelectorKey) }
+    static var showMagnifier: Bool { d.object(forKey: magnifierKey) as? Bool ?? true }
+    /// After an area capture, show the floating thumbnail instead of the editor.
+    static var areaThumbnail: Bool { d.bool(forKey: areaThumbnailKey) }
+    static var thumbnailHide: ThumbnailHide { ThumbnailHide(rawValue: d.integer(forKey: thumbnailHideKey)) ?? .manual }
     /// Save / copy Retina captures at 1x (half the pixels).
-    static var downscaleRetina: Bool { UserDefaults.standard.object(forKey: downscaleKey) as? Bool ?? false }
+    static var downscaleRetina: Bool { d.object(forKey: downscaleKey) as? Bool ?? false }
+}
+
+/// Scrolling speed → automatic-scroll parameters. Pure, unit-tested.
+nonisolated enum ScrollSpeed {
+    /// Fraction of the region height per step (the stitcher needs ≥ 25 % overlap).
+    static func stepFraction(_ speed: Double) -> CGFloat { CGFloat(0.45 + 0.3 * min(1, max(0, speed))) }
+    /// Wait before checking that the content settled, in milliseconds.
+    static func settleMilliseconds(_ speed: Double) -> Int { Int(280 - 180 * min(1, max(0, speed))) }
 }
 
 /// Capture actions, with Shottr's default shortcuts.
@@ -157,13 +255,20 @@ nonisolated enum SystemScreenshotHotkeys {
 
 struct ScreenshotSettingsView: View {
     @AppStorage(ShotPrefs.folderKey) private var folder = ""
-    @AppStorage(ShotPrefs.afterKey) private var after = AfterCapture.openEditor.rawValue
-    @AppStorage(ShotPrefs.shadowKey) private var shadow = true
     @AppStorage(ShotPrefs.soundKey) private var sound = true
     @AppStorage(ShotPrefs.fromTopKey) private var fromTop = true
-    @AppStorage(ShotPrefs.autoSaveKey) private var autoSave = true
-    @AppStorage(ShotPrefs.autoCopyKey) private var autoCopy = true
     @AppStorage(ShotPrefs.downscaleKey) private var downscale = false
+    @AppStorage(ShotPrefs.windowBgKey) private var windowBg = ShotPrefs.windowBackground.rawValue
+    @AppStorage(ShotPrefs.windowBgColorKey) private var windowBgColor = "#2C2C2E"
+    @AppStorage(ShotPrefs.scrollMaxKey) private var scrollMax = 20_000
+    @AppStorage(ShotPrefs.scrollSpeedKey) private var scrollSpeed = 0.6
+    @AppStorage(ShotPrefs.classicSelectorKey) private var classic = false
+    @AppStorage(ShotPrefs.magnifierKey) private var magnifier = true
+    @AppStorage(ShotPrefs.showKey) private var show = ShotPrefs.showAfter
+    @AppStorage(ShotPrefs.copyKey) private var copy = ShotPrefs.autoCopy
+    @AppStorage(ShotPrefs.saveKey) private var save = ShotPrefs.autoSave
+    @AppStorage(ShotPrefs.areaThumbnailKey) private var areaThumbnail = false
+    @AppStorage(ShotPrefs.thumbnailHideKey) private var thumbnailHide = ThumbnailHide.manual.rawValue
     var status = ShotStatus.shared
     /// Applies a shortcut change (stores it and re-registers the hot keys).
     var setCombo: (ShotAction, KeyCombo?) -> Void
@@ -171,6 +276,99 @@ struct ScreenshotSettingsView: View {
     var recording: (Bool) -> Void
 
     var body: some View {
+        Section {
+            LabeledContent(L("Sfondo screenshot finestra")) {
+                WindowBackgroundPicker(selection: $windowBg, color: $windowBgColor)
+            }
+        }
+        Section {
+            LabeledContent(L("Altezza massima scorrimento")) {
+                HStack(spacing: 4) {
+                    TextField("", value: $scrollMax, format: .number)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 90)
+                    Text("px").foregroundStyle(.secondary)
+                }
+            }
+            LabeledContent(L("Velocità scorrimento")) {
+                Slider(value: $scrollSpeed, in: 0...1) {
+                    EmptyView()
+                } minimumValueLabel: {
+                    Image(systemName: "tortoise").foregroundStyle(.secondary)
+                } maximumValueLabel: {
+                    Image(systemName: "hare").foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: 220)
+            }
+            Toggle(L("Parti dall'inizio della pagina"), isOn: $fromTop)
+            if !Permission.accessibility.isGranted {
+                LabeledContent(L("Scorrimento automatico")) {
+                    Button(L("Concedi Accessibilità…")) { Permission.accessibility.request() }
+                }
+            }
+        } footer: {
+            Text(L("Seleziona un'area o fai clic su una finestra: WinLife scorre il contenuto da solo e unisce le immagini, fermandosi in fondo alla pagina (o con Esc / Fine). Lo scorrimento automatico richiede il permesso Accessibilità; senza, scorri tu manualmente. Intestazioni fisse e animazioni possono confondere l'unione."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section {
+            Picker(L("Selettore area"), selection: $classic) {
+                Text(L("Avanzato")).tag(false)
+                Text(L("Classico")).tag(true)
+            }
+            .pickerStyle(.radioGroup)
+            .horizontalRadioGroupLayout()
+            Text(classic
+                 ? L("Il selettore classico non blocca lo schermo: è più rapido, ma senza lente d'ingrandimento.")
+                 : L("Il selettore avanzato blocca lo schermo, mostra la lente d'ingrandimento e permette Spazio per spostare la selezione."))
+                .font(.caption).foregroundStyle(.secondary)
+            Toggle(L("Lente d'ingrandimento mobile"), isOn: $magnifier)
+                .disabled(classic)
+        }
+        Section {
+            LabeledContent(L("Dopo lo screenshot")) {
+                HStack(spacing: 14) {
+                    Toggle(L("Mostra"), isOn: $show)
+                    Toggle(L("Copia"), isOn: $copy)
+                    Toggle(L("Salva"), isOn: $save)
+                }
+                .toggleStyle(.checkbox)
+            }
+            Picker(L("Dopo un'area, mostra"), selection: $areaThumbnail) {
+                Text(L("Miniatura")).tag(true)
+                Text(L("Editor")).tag(false)
+            }
+            .pickerStyle(.radioGroup)
+            .horizontalRadioGroupLayout()
+            .disabled(!show)
+            Picker(L("Nascondi miniatura"), selection: $thumbnailHide) {
+                Text(L("Manualmente (pulsante chiudi)")).tag(ThumbnailHide.manual.rawValue)
+                Text(L("Dopo 5 s")).tag(ThumbnailHide.after5.rawValue)
+                Text(L("Dopo 10 s")).tag(ThumbnailHide.after10.rawValue)
+                Text(L("Dopo 30 s")).tag(ThumbnailHide.after30.rawValue)
+            }
+            .disabled(!show || !areaThumbnail)
+            LabeledContent(L("Cartella")) {
+                HStack {
+                    Text(folder.isEmpty ? ShotPrefs.defaultFolder.path : folder)
+                        .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                    Button(L("Scegli…")) {
+                        let p = NSOpenPanel()
+                        p.canChooseFiles = false
+                        p.canChooseDirectories = true
+                        p.canCreateDirectories = true
+                        if p.runModal() == .OK, let u = p.url { folder = u.path }
+                    }
+                    if !folder.isEmpty {
+                        Button(L("Predefinita")) { folder = "" }
+                    }
+                }
+            }
+            Toggle(L("Salva le catture Retina a 1x"), isOn: $downscale)
+            Toggle(L("Suono di scatto"), isOn: $sound)
+        } footer: {
+            Text(L("Con «Salva» ogni cattura viene salvata subito nella cartella e le modifiche nell'editor aggiornano lo stesso file."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
         Section(L("Come riassegnare le scorciatoie predefinite")) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(L("1. Vai in Impostazioni di Sistema → Tastiera → Abbreviazioni da tastiera"))
@@ -187,54 +385,11 @@ struct ScreenshotSettingsView: View {
             }
         }
         .onAppear { status.refreshSystem() }
-        Section(L("Scorciatoie")) {
-            ForEach(ShotAction.allCases.filter { $0 != .ocr }) { a in row(a) }
-            row(.ocr)
-        }
-        Section(L("Dopo la cattura")) {
-            Picker(L("Azione"), selection: $after) {
-                ForEach(AfterCapture.allCases) { a in Text(a.title).tag(a.rawValue) }
-            }
-            HStack {
-                Text(L("Cartella"))
-                Spacer()
-                Text(folder.isEmpty ? ShotPrefs.defaultFolder.path : folder)
-                    .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                Button(L("Scegli…")) {
-                    let p = NSOpenPanel()
-                    p.canChooseFiles = false
-                    p.canChooseDirectories = true
-                    p.canCreateDirectories = true
-                    if p.runModal() == .OK, let u = p.url { folder = u.path }
-                }
-                if !folder.isEmpty {
-                    Button(L("Predefinita")) { folder = "" }
-                }
-            }
-            Toggle(L("Salva automaticamente ogni screenshot"), isOn: $autoSave)
-            if autoSave {
-                Text(L("Ogni cattura viene salvata subito nella cartella; le modifiche nell'editor aggiornano lo stesso file."))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Toggle(L("Copia anche negli appunti"), isOn: $autoCopy)
-            Toggle(L("Salva le catture Retina a 1x"), isOn: $downscale)
-            Toggle(L("Includi l'ombra nelle catture di finestre"), isOn: $shadow)
-            Toggle(L("Suono di scatto"), isOn: $sound)
-        }
-        Section(L("Screenshot con scorrimento")) {
-            Toggle(L("Parti dall'inizio della pagina"), isOn: $fromTop)
-            Text(L("Seleziona un'area o fai clic su una finestra: WinLife scorre il contenuto da solo e unisce le immagini, fermandosi in fondo alla pagina (o con Esc / Fine). Lo scorrimento automatico richiede il permesso Accessibilità; senza, scorri tu manualmente. Intestazioni fisse e animazioni possono confondere l'unione."))
-                .font(.caption).foregroundStyle(.secondary)
-            if !Permission.accessibility.isGranted {
-                HStack {
-                    Label(L("Accessibilità non concessa: lo scorrimento sarà manuale"), systemImage: "hand.raised")
-                        .foregroundStyle(.secondary).font(.caption)
-                    Spacer()
-                    Button(L("Concedi…")) { Permission.accessibility.request() }.controlSize(.small)
-                }
-            }
-        }
-        Section(L("Selezione area")) {
+        Section {
+            ForEach(ShotAction.allCases) { a in row(a) }
+        } header: {
+            Text(L("Scorciatoie"))
+        } footer: {
             Text(L("Trascina per selezionare · Spazio durante il trascinamento sposta la selezione · Invio cattura lo schermo intero · Esc annulla"))
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -242,9 +397,7 @@ struct ScreenshotSettingsView: View {
 
     @ViewBuilder private func row(_ a: ShotAction) -> some View {
         let _ = status.revision
-        HStack {
-            Text(a.title)
-            Spacer()
+        LabeledContent(a.title) {
             VStack(alignment: .trailing, spacing: 2) {
                 ShortcutRecorder(combo: ShotHotkeys.combo(for: a), onChange: { setCombo(a, $0) }, onRecordingChange: recording)
                     .frame(width: 150, height: 24)
@@ -263,5 +416,113 @@ struct ScreenshotSettingsView: View {
         for s in urls {
             if let u = URL(string: s), NSWorkspace.shared.open(u) { return }
         }
+    }
+}
+
+// MARK: - Window background picker
+
+/// Four small previews (Shottr-style); the selected one gets an accent border.
+struct WindowBackgroundPicker: View {
+    @Binding var selection: String
+    @Binding var color: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ForEach(WindowBackground.allCases) { bg in
+                VStack(spacing: 6) {
+                    Button { selection = bg.rawValue } label: {
+                        preview(bg)
+                            .frame(width: 84, height: 54)
+                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                            .overlay(RoundedRectangle(cornerRadius: 7)
+                                .strokeBorder(selection == bg.rawValue ? Color.accentColor : Color.primary.opacity(0.15),
+                                              lineWidth: selection == bg.rawValue ? 2.5 : 1))
+                    }
+                    .buttonStyle(.plain)
+                    Text(title(bg)).font(.caption)
+                    if bg == .solid {
+                        ColorPicker("", selection: colorBinding, supportsOpacity: false)
+                            .labelsHidden()
+                            .controlSize(.small)
+                    }
+                }
+            }
+        }
+    }
+
+    private func title(_ bg: WindowBackground) -> String {
+        switch bg {
+        case .wallpaper: L("Sfondo scrivania")
+        case .transparent: L("Trasparente")
+        case .solid: L("Colore pieno")
+        case .trim: L("Senza ombra")
+        }
+    }
+
+    private var swiftColor: Color {
+        let c = ColorValue(hex: color) ?? ColorValue(r: 0.17, g: 0.17, b: 0.18)
+        return Color(red: c.r, green: c.g, blue: c.b)
+    }
+
+    private var colorBinding: Binding<Color> {
+        Binding(get: { swiftColor }, set: { new in
+            if let c = NSColor(new).usingColorSpace(.sRGB) {
+                color = ColorValue(r: c.redComponent, g: c.greenComponent, b: c.blueComponent).hex()
+            }
+        })
+    }
+
+    @ViewBuilder private func preview(_ bg: WindowBackground) -> some View {
+        ZStack {
+            switch bg {
+            case .wallpaper:
+                LinearGradient(colors: [Color(red: 0.1, green: 0.45, blue: 0.2), Color(red: 0.45, green: 0.75, blue: 0.3)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            case .transparent:
+                Checkerboard().fill(Color.primary.opacity(0.08))
+            case .solid:
+                swiftColor
+            case .trim:
+                Color.clear
+            }
+            miniWindow(shadow: bg.includesShadow)
+                .padding(bg == .trim ? 6 : 12)
+        }
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private func miniWindow(shadow: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 4)
+            .fill(Color(white: 0.97))
+            .overlay(alignment: .topLeading) {
+                HStack(spacing: 3) {
+                    Circle().fill(Color(red: 1, green: 0.37, blue: 0.34))
+                    Circle().fill(Color(red: 1, green: 0.74, blue: 0.18))
+                    Circle().fill(Color(red: 0.16, green: 0.79, blue: 0.25))
+                }
+                .frame(height: 5)
+                .padding(5)
+            }
+            .shadow(color: .black.opacity(shadow ? 0.35 : 0), radius: 4, y: 2)
+    }
+}
+
+/// Checkerboard used for "transparent" previews.
+nonisolated struct Checkerboard: Shape {
+    var cell: CGFloat = 6
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        var y: CGFloat = 0
+        var row = 0
+        while y < rect.height {
+            var x: CGFloat = row % 2 == 0 ? 0 : cell
+            while x < rect.width {
+                p.addRect(CGRect(x: x, y: y, width: cell, height: cell))
+                x += cell * 2
+            }
+            y += cell
+            row += 1
+        }
+        return p
     }
 }

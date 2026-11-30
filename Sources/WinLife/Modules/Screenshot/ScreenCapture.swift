@@ -118,4 +118,78 @@ nonisolated enum ScreenCapture {
         let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         return (ShotGeometry.trimmingTransparentEdges(img) ?? img, scale)
     }
+
+    /// Window capture with the chosen background (Shottr's "Window Screenshot Background").
+    @concurrent static func captureWindow(id: CGWindowID, background: WindowBackground, color: ColorValue) async throws -> (CGImage, CGFloat) {
+        let (img, scale) = try await captureWindow(id: id, includeShadow: background.includesShadow)
+        let pad = (ShotCompose.padding * scale).rounded()
+        switch background {
+        case .trim, .transparent:
+            return (img, scale)
+        case .solid:
+            return (ShotCompose.place(img, padding: pad, on: .color(color)) ?? img, scale)
+        case .wallpaper:
+            guard let wall = try await wallpaper(behindWindow: id, size: CGSize(width: CGFloat(img.width) + 2 * pad,
+                                                                               height: CGFloat(img.height) + 2 * pad), scale: scale)
+            else { return (img, scale) }
+            return (ShotCompose.place(img, padding: pad, on: .image(wall)) ?? img, scale)
+        }
+    }
+
+    /// The desktop picture (only the wallpaper windows) behind a window, `size` pixels centered on it.
+    @concurrent private static func wallpaper(behindWindow id: CGWindowID, size: CGSize, scale: CGFloat) async throws -> CGImage? {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let w = content.windows.first(where: { $0.windowID == id }) else { return nil }
+        let center = CGPoint(x: w.frame.midX, y: w.frame.midY)
+        guard let d = content.displays.first(where: { $0.frame.contains(center) }) ?? content.displays.first else { return nil }
+        // Wallpaper windows sit at the desktop level, below the desktop icons (Finder) — keep only those.
+        let walls = content.windows.filter { $0.windowLayer < -1000 && $0.owningApplication?.bundleIdentifier != "com.apple.finder" }
+        guard !walls.isEmpty else { return nil }
+        let pts = CGSize(width: size.width / scale, height: size.height / scale)
+        var rect = CGRect(x: center.x - pts.width / 2, y: center.y - pts.height / 2, width: pts.width, height: pts.height)
+        // Keep it on the display (shift, then clip if the window is larger than the screen).
+        rect.origin.x = min(max(rect.minX, d.frame.minX), max(d.frame.minX, d.frame.maxX - rect.width))
+        rect.origin.y = min(max(rect.minY, d.frame.minY), max(d.frame.minY, d.frame.maxY - rect.height))
+        let local = rect.offsetBy(dx: -d.frame.minX, dy: -d.frame.minY)
+        let filter = SCContentFilter(display: d, including: walls)
+        let config = SCStreamConfiguration()
+        config.sourceRect = local
+        config.width = Int(size.width)
+        config.height = Int(size.height)
+        config.showsCursor = false
+        config.captureResolution = .best
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+}
+
+/// Places a (shadowed) window capture on a background. Pure CoreGraphics.
+nonisolated enum ShotCompose {
+    /// Margin around the window, in points.
+    static let padding: CGFloat = 40
+
+    enum Background {
+        case color(ColorValue)
+        /// Drawn filling the whole output (aspect fill).
+        case image(CGImage)
+    }
+
+    static func place(_ img: CGImage, padding p: CGFloat, on bg: Background) -> CGImage? {
+        let w = img.width + Int(2 * p), h = img.height + Int(2 * p)
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let full = CGRect(x: 0, y: 0, width: w, height: h)
+        switch bg {
+        case .color(let c):
+            ctx.setFillColor(CGColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1))
+            ctx.fill(full)
+        case .image(let b):
+            let k = max(CGFloat(w) / CGFloat(max(1, b.width)), CGFloat(h) / CGFloat(max(1, b.height)))
+            let bw = CGFloat(b.width) * k, bh = CGFloat(b.height) * k
+            ctx.interpolationQuality = .high
+            ctx.draw(b, in: CGRect(x: (CGFloat(w) - bw) / 2, y: (CGFloat(h) - bh) / 2, width: bw, height: bh))
+        }
+        ctx.draw(img, in: CGRect(x: p, y: p, width: CGFloat(img.width), height: CGFloat(img.height)))
+        return ctx.makeImage()
+    }
 }

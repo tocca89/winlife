@@ -1,10 +1,12 @@
 import AppKit
+import SwiftUI
 
 /// Offscreen renders of the editor and of the exported image, for design and quality checks:
 /// `WinLife --snapshot-editor <in.png> <out.png> [--demo]` and `WinLife --snapshot-export <in.png> <out.png> [--demo]`.
 extension ScreenshotModule {
     static func snapshot(args: [String]) -> Int32 {
         guard args.count >= 3 else { return 2 }
+        if args[1].hasSuffix("settings") { return snapshotSettings(to: URL(fileURLWithPath: args[2])) }
         let demo = args.contains("--demo")
         let input = URL(fileURLWithPath: args[1]), output = URL(fileURLWithPath: args[2])
         guard let (image, scale) = input.path.hasSuffix("/capture") ? captureForSnapshot() : loadImage(input) else {
@@ -21,6 +23,7 @@ extension ScreenshotModule {
             print("export \(flat.width)×\(flat.height) px")
             return 0
         }
+        if args.contains("--thumbnail") { return snapshotThumbnail(image: image, scale: scale, to: output) }
         let c = EditorWindowController.makeOffscreen(image: image, scale: scale)
         if demo {
             c.canvas.mutateDocument { doc in
@@ -47,6 +50,50 @@ extension ScreenshotModule {
         do { try png.write(to: output) } catch { return 1 }
         print("editor \(Int(root.bounds.width))×\(Int(root.bounds.height)) pt, rep \(rep.pixelsWide)×\(rep.pixelsHigh) px")
         return 0
+    }
+
+    /// Renders a view at 2x into a PNG.
+    private static func write2x(_ v: NSView, to url: URL) -> Int32 {
+        let size = v.bounds.size
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return 1 }
+        rep.size = size
+        v.cacheDisplay(in: v.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]), (try? png.write(to: url)) != nil else { return 1 }
+        print("snapshot \(Int(size.width))×\(Int(size.height)) pt")
+        return 0
+    }
+
+    /// `--snapshot-editor settings <out.png> -`: the module's settings page in a columns form.
+    static func snapshotSettings(to url: URL) -> Int32 {
+        let form = Form { ScreenshotSettingsView(setCombo: { _, _ in }, recording: { _ in }) }
+            .formStyle(.columns)
+            .padding(20)
+            .frame(width: 640)
+        let host = NSHostingView(rootView: form)
+        host.frame = CGRect(origin: .zero, size: host.fittingSize)
+        let win = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        win.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return write2x(host, to: url)
+    }
+
+    /// `--snapshot-editor <in.png> <out.png> --thumbnail`: the floating thumbnail (with hover buttons) on a desktop.
+    static func snapshotThumbnail(image: CGImage, scale: CGFloat, to url: URL) -> Int32 {
+        let t = ShotThumbnail.show(image: image, scale: scale, fileURL: nil, hide: .manual, animated: false)
+        let content = t.snapshotContent(hover: true)
+        let bg = NSView(frame: CGRect(x: 0, y: 0, width: content.bounds.width + 80, height: content.bounds.height + 60))
+        bg.wantsLayer = true
+        bg.layer?.backgroundColor = NSColor(calibratedRed: 0.32, green: 0.45, blue: 0.6, alpha: 1).cgColor
+        content.removeFromSuperview()
+        content.setFrameOrigin(CGPoint(x: 64, y: 16))
+        bg.addSubview(content)
+        let win = NSWindow(contentRect: bg.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        win.contentView = bg
+        let r = write2x(bg, to: url)
+        t.dismiss(animated: false)
+        return r
     }
 
     /// Captures the display under the mouse through the real pipeline (ScreenCaptureKit) and reports sizes.
