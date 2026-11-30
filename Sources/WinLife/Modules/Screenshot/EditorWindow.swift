@@ -41,7 +41,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
         c.window.makeKeyAndOrderFront(nil)
         c.window.makeFirstResponder(c.canvas)
         c.window.layoutIfNeeded()
-        c.zoomToFit()
+        c.zoomToInitial()
         return c
     }
 
@@ -190,10 +190,11 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
         scrollView.drawsBackground = true
         scrollView.backgroundColor = EditorCanvas.background
         scrollView.automaticallyAdjustsContentInsets = true
-        scrollView.onZoom = { [weak self] in self?.refresh() }
+        scrollView.onZoom = { [weak self] in self?.recenterIfFits(); self?.refresh() }
         // After a trackpad pinch AppKit keeps showing the bitmap drawn at the old zoom, just scaled: text turns
         // ragged. Redraw the canvas at the new zoom when the gesture ends (refresh() marks it dirty).
         NotificationCenter.default.addMainObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scrollView) { [weak self] _ in
+            self?.recenterIfFits()
             self?.refresh()
         }
         // While the pinch is in progress, scale that bitmap with mipmaps instead of plain bilinear sampling.
@@ -203,13 +204,54 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
     }
 
     /// Window sized to the image (plus margins) at 100 %, up to 85 % of the screen.
+    /// Zoom the editor opens at (like Shottr: a bit smaller than 100 %, so the whole capture is in view).
+    static let initialZoom: CGFloat = 0.7
+    /// Room around the image when the window opens (points).
+    private static let openMargin: CGFloat = 36
+    /// The title-bar toolbar needs this width to show every tool without the overflow menu.
+    private static let minWindowWidth: CGFloat = 1120
+
+    /// Window sized snugly around the image at `initialZoom` (smaller if the screen is smaller), centered.
     private func sizeWindow() {
         let screen = Displays.screenUnderCursor ?? NSScreen.main
         guard let vf = screen?.visibleFrame else { window.center(); return }
         let img = CGSize(width: canvas.imageRect.width / scale, height: canvas.imageRect.height / scale)
-        let w = min(max(img.width + 160, 960), vf.width * 0.85)
-        let h = min(max(img.height + 200, 480), vf.height * 0.85)
-        window.setFrame(CGRect(x: vf.midX - w / 2, y: vf.midY - h / 2, width: w, height: h), display: false)
+        let maxW = vf.width * 0.9, maxH = vf.height * 0.9
+        let titleBar = window.frame.height - window.contentLayoutRect.height
+        let zoom = min(Self.initialZoom, (maxW - 2 * Self.openMargin) / max(1, img.width),
+                       (maxH - titleBar - 2 * Self.openMargin) / max(1, img.height))
+        let w = min(maxW, max(Self.minWindowWidth, img.width * zoom + 2 * Self.openMargin))
+        let h = min(maxH, max(360, img.height * zoom + 2 * Self.openMargin + titleBar))
+        window.setFrame(CGRect(x: vf.midX - w / 2, y: vf.midY - h / 2, width: w, height: h).integral, display: false)
+    }
+
+    /// Opening zoom: `initialZoom`, or less if the image doesn't fit the window at that zoom. Centered.
+    func zoomToInitial() {
+        let clip = scrollView.contentView
+        let insets = clip.contentInsets
+        let mag = scrollView.magnification
+        let availW = clip.bounds.width * mag - insets.left - insets.right - 2 * Self.openMargin
+        let availH = clip.bounds.height * mag - insets.top - insets.bottom - 2 * Self.openMargin
+        let target = canvas.contentRect
+        let sizePt = CGSize(width: target.width / scale, height: target.height / scale)
+        guard sizePt.width > 0, sizePt.height > 0, availW > 0, availH > 0 else { zoomToFit(); return }
+        let m = min(Self.initialZoom, availW / sizePt.width, availH / sizePt.height)
+        scrollView.magnification = max(scrollView.minMagnification, m)
+        center(on: CGPoint(x: target.midX, y: target.midY))
+        refresh()
+    }
+
+    /// After a zoom: if the whole image is visible, put it in the middle of the window (zooming around the
+    /// cursor or the old visible center otherwise leaves it off to one side).
+    private func recenterIfFits() {
+        let clip = scrollView.contentView
+        let mag = max(0.01, scrollView.magnification)
+        let insets = clip.contentInsets
+        let visW = clip.bounds.width - (insets.left + insets.right) / mag
+        let visH = clip.bounds.height - (insets.top + insets.bottom) / mag
+        let c = canvas.contentRect
+        guard c.width <= visW + 0.5, c.height <= visH + 0.5 else { return }
+        center(on: CGPoint(x: c.midX, y: c.midY))
     }
 
     private func refresh() {
@@ -461,8 +503,12 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
     }
 
     func zoom(by factor: CGFloat) {
-        let v = canvas.visibleRect
-        scrollView.setMagnification(scrollView.magnification * factor, centeredAt: CGPoint(x: v.midX, y: v.midY))
+        // ⌘+ / ⌘−: zoom around the image's center when it's in view, otherwise around what's on screen.
+        let v = canvas.visibleRect, c = canvas.contentRect
+        let anchor = v.contains(CGPoint(x: c.midX, y: c.midY)) || c.width <= v.width ? CGPoint(x: c.midX, y: c.midY)
+                                                                                    : CGPoint(x: v.midX, y: v.midY)
+        scrollView.setMagnification(scrollView.magnification * factor, centeredAt: anchor)
+        recenterIfFits()
         refresh()
     }
 
