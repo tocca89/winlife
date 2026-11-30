@@ -9,7 +9,7 @@ Plan and module list: [`../winlife-plan-v2.md`](../winlife-plan-v2.md). Code rul
 |---|---|---|
 | 0 | Skeleton from Rondo, Swift 6, modules, permissions, hot keys, Settings, signing | ✅ |
 | 1 | System Monitor, Clipboard + Color Picker (Window Snap and Always on Top removed) | ✅ (panels still to test by hand) |
-| 2 | Alt-Tab + Dock Preview, Screenshot, True Close/Minimize + Cut & Paste | — |
+| 2 | Alt-Tab + Dock Preview, Screenshot, True Close/Minimize + Cut & Paste | ✅ (GUI still to test by hand) |
 | 3 | Battery Manager + helper | — |
 | 4 | Translations, polish, DMG | — |
 
