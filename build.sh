@@ -11,8 +11,23 @@ VERSION=0.1.0
 BUILD_NUMBER=1
 APP=dist/WinLife.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/LaunchDaemons"
 cp "$BUILD_DIR/release/WinLife" "$APP/Contents/MacOS/WinLife"
+# Battery module: privileged helper (launchd daemon registered with SMAppService.daemon).
+# Names must match HelperConstants in Sources/WinLifeBatteryCore/HelperProtocol.swift.
+HELPER_ID=app.winlife.WinLife.helper
+cp "$BUILD_DIR/release/WinLifeHelper" "$APP/Contents/MacOS/WinLifeHelper"
+cat > "$APP/Contents/Library/LaunchDaemons/$HELPER_ID.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$HELPER_ID</string>
+  <key>BundleProgram</key><string>Contents/MacOS/WinLifeHelper</string>
+  <key>MachServices</key><dict><key>$HELPER_ID</key><true/></dict>
+  <key>AssociatedBundleIdentifiers</key><array><string>app.winlife.WinLife</string></array>
+  <key>StandardErrorPath</key><string>/var/log/WinLifeHelper.log</string>
+</dict></plist>
+PLIST
 
 if [ ! -f Resources/AppIcon.icns ]; then
   mkdir -p Resources
@@ -58,10 +73,15 @@ loc pt "O WinLife lê os arquivos selecionados no Finder quando você pressiona 
 
 IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}"
 if [ -n "$IDENTITY" ]; then
-  codesign --force --deep --sign "$IDENTITY" "$APP"
+  # The helper is signed first with its own identifier (the helper and the app check each other's
+  # identifier + Team ID over XPC); the app is then signed without --deep so the helper keeps it.
+  codesign --force --options runtime --identifier "$HELPER_ID" --sign "$IDENTITY" "$APP/Contents/MacOS/WinLifeHelper"
+  codesign --force --sign "$IDENTITY" "$APP"
   echo "✓ Firmato con identità $IDENTITY"
 else
-  codesign --force --deep --sign - "$APP"
+  # Ad-hoc: the helper has no Team ID and refuses every connection (battery control via helper disabled).
+  codesign --force --identifier "$HELPER_ID" --sign - "$APP/Contents/MacOS/WinLifeHelper"
+  codesign --force --sign - "$APP"
   echo "⚠︎ Nessuna identità Apple Development: firma ad-hoc (i permessi si azzerano a ogni build)"
 fi
 echo "✓ Creato $APP"
