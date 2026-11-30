@@ -19,13 +19,13 @@ final class SettingsWindow: NSObject, NSToolbarDelegate {
     /// Short tab labels (the toolbar has room for ~8 characters per tab).
     private static let shortTitles: [String: String] = [
         "fileConverter": "Converti", "systemMonitor": "Monitor", "clipboard": "Appunti", "colorPicker": "Colori",
-        "trueClose": "Chiudi", "finderCut": "Taglia", "altTab": "Alt-Tab", "dockPreview": "Dock", "screenshot": "Catture",
+        "trueClose": "Chiudi", "finderCut": "Taglia", "altTab": "Alt-Tab", "dockPreview": "Dock", "screenshot": "Catture", "caffeinate": "Sveglio", "battery": "Batteria",
     ]
 
     private var tabIDs: [String] { [Self.generalID] + ModuleRegistry.shared.all.map(\.id) }
 
     /// Content width of the window (Shottr-like compact preferences window).
-    static let contentWidth: CGFloat = 620
+    static let contentWidth: CGFloat = 760
 
     func show(module id: String? = nil) {
         if let id, tabIDs.contains(id) { model.selection = id }
