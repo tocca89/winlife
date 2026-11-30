@@ -24,11 +24,14 @@ final class SettingsWindow: NSObject, NSToolbarDelegate {
 
     private var tabIDs: [String] { [Self.generalID] + ModuleRegistry.shared.all.map(\.id) }
 
+    /// Content width of the window (Shottr-like compact preferences window).
+    static let contentWidth: CGFloat = 620
+
     func show(module id: String? = nil) {
         if let id, tabIDs.contains(id) { model.selection = id }
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsRoot(model: model)))
-            w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            w.styleMask = [.titled, .closable, .miniaturizable]
             w.isReleasedWhenClosed = false
             let tb = NSToolbar(identifier: "WinLifeSettings")
             tb.delegate = self
@@ -36,16 +39,32 @@ final class SettingsWindow: NSObject, NSToolbarDelegate {
             tb.allowsUserCustomization = false
             w.toolbar = tb
             w.toolbarStyle = .preference
-            w.setContentSize(NSSize(width: 720, height: 600))
-            w.minSize = NSSize(width: 640, height: 420)
-            w.center()
             toolbar = tb
             window = w
+            fitHeight(animated: false)
+            w.center()
         }
         toolbar?.selectedItemIdentifier = NSToolbarItem.Identifier(model.selection)
         updateTitle()
+        fitHeight(animated: true)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Like macOS preferences windows: the window takes the height of the selected page (keeping its top edge),
+    /// up to 85 % of the screen; longer pages scroll.
+    private func fitHeight(animated: Bool) {
+        guard let w = window else { return }
+        let probe = NSHostingView(rootView: SettingsPage(selection: model.selection).frame(width: Self.contentWidth))
+        let natural = probe.fittingSize.height
+        let maxH = (w.screen ?? NSScreen.main)?.visibleFrame.height ?? 900
+        let chrome = w.frame.height - w.contentLayoutRect.height
+        let h = min(natural, maxH * 0.85 - chrome)
+        var f = w.frame
+        let newH = h + chrome
+        f.origin.y += f.height - newH
+        f.size = NSSize(width: Self.contentWidth, height: newH)
+        w.setFrame(f, display: true, animate: animated && w.isVisible)
     }
 
     private func updateTitle() {
@@ -56,6 +75,7 @@ final class SettingsWindow: NSObject, NSToolbarDelegate {
     @objc private func selectTab(_ sender: NSToolbarItem) {
         model.selection = sender.itemIdentifier.rawValue
         updateTitle()
+        fitHeight(animated: true)
     }
 
     // MARK: NSToolbarDelegate
@@ -83,17 +103,32 @@ final class SettingsWindow: NSObject, NSToolbarDelegate {
 
 private struct SettingsRoot: View {
     var model: SettingsWindow.Model
+
+    var body: some View {
+        ScrollView {
+            SettingsPage(selection: model.selection)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: SettingsWindow.contentWidth)
+    }
+}
+
+/// One tab's content, laid out like Shottr: labels right-aligned in the left column, controls on the right,
+/// groups separated by thin lines, no boxes.
+struct SettingsPage: View {
+    let selection: String
     private let registry = ModuleRegistry.shared
 
     var body: some View {
         Group {
-            if let m = registry.module(model.selection) {
+            if let m = registry.module(selection) {
                 ModulePage(module: m)
             } else {
                 GeneralPage()
             }
         }
-        .frame(minWidth: 620, minHeight: 400)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 20)
     }
 }
 
@@ -131,32 +166,34 @@ private struct ModulePage: View {
     var body: some View {
         let enabled = Binding(get: { registry.isEnabled(module) || registry.running.contains(module.id) },
                               set: { registry.setEnabled(module, $0) })
-        Form {
-            Section {
-                HStack(alignment: .top, spacing: 14) {
-                    Image(systemName: module.symbol)
-                        .font(.system(size: 26, weight: .medium))
-                        .frame(width: 44, height: 44)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.15)))
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            Text(module.title).font(.title2.weight(.semibold))
-                            StatusBadge(state: ModuleState(module))
-                        }
-                        Text(module.summary).foregroundStyle(.secondary)
-                        Text(L("Ispirato a %@", module.inspiredBy)).font(.caption).foregroundStyle(.tertiary)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: module.symbol)
+                    .font(.system(size: 20, weight: .medium))
+                    .frame(width: 38, height: 38)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.accentColor.opacity(0.14)))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(module.title).font(.headline)
+                        StatusBadge(state: ModuleState(module))
                     }
-                    Spacer()
-                    Toggle("", isOn: enabled).toggleStyle(.switch).labelsHidden()
+                    Text(module.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.vertical, 4)
+                Spacer(minLength: 12)
+                Toggle("", isOn: enabled).toggleStyle(.switch).labelsHidden()
+            }
+            Divider()
+            Form {
                 if !module.permissions.isEmpty {
-                    PermissionRows(permissions: module.permissions)
+                    Section { PermissionRows(permissions: module.permissions) }
+                }
+                module.settingsView()
+                Section {
+                    LabeledContent(L("Ispirato a")) { Text(module.inspiredBy).foregroundStyle(.secondary) }
                 }
             }
-            module.settingsView()
+            .formStyle(.columns)
         }
-        .formStyle(.grouped)
         .id(module.id)
     }
 }
@@ -168,13 +205,11 @@ struct PermissionRows: View {
 
     var body: some View {
         ForEach(permissions) { p in
-            HStack {
-                Label(p.title, systemImage: p.symbol)
-                Spacer()
+            LabeledContent(p.title) {
                 if p.isGranted {
                     Label(L("Concesso"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 } else {
-                    Button(L("Concedi…")) { p.request() }.controlSize(.small)
+                    Button(L("Concedi…")) { p.request() }
                 }
             }
             .id("\(p.id)-\(ticker.tick)")
@@ -218,52 +253,58 @@ private struct GeneralPage: View {
 
     var body: some View {
         Form {
-            Section(L("Lingua")) {
+            Section {
                 Picker(L("Lingua"), selection: Binding(get: { language }, set: { Lang.apply($0); language = $0 })) {
                     Text(L("Automatica (sistema)")).tag("")
                     ForEach(Lang.all, id: \.code) { l in Text(l.name).tag(l.code) }
                 }
+                .fixedSize()
+            } footer: {
                 Text(L("Alcuni testi di sistema cambiano al prossimo avvio.")).font(.caption).foregroundStyle(.secondary)
             }
-            Section(L("Sistema")) {
-                Toggle(L("Apri all'avvio del Mac"), isOn: Binding(get: { sys.launchAtLogin }, set: { v in
-                    do {
-                        if v { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-                        sys.launchAtLogin = v
-                        sys.loginError = nil
-                    } catch {
-                        sys.loginError = error.localizedDescription
-                    }
-                }))
+            Section {
+                LabeledContent(L("Avvio automatico")) {
+                    Toggle(L("Apri all'avvio del Mac"), isOn: Binding(get: { sys.launchAtLogin }, set: { v in
+                        do {
+                            if v { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+                            sys.launchAtLogin = v
+                            sys.loginError = nil
+                        } catch {
+                            sys.loginError = error.localizedDescription
+                        }
+                    }))
+                }
                 if let e = sys.loginError { Text(e).font(.caption).foregroundStyle(.red) }
-                HStack {
-                    Toggle(L("Controlla gli aggiornamenti automaticamente"), isOn: $autoUpdate)
-                    Spacer()
-                    Button(L("Controlla ora")) { Updater.check(userInitiated: true) }.controlSize(.small)
+                LabeledContent(L("Aggiornamenti")) {
+                    HStack(spacing: 10) {
+                        Toggle(L("Controlla automaticamente"), isOn: $autoUpdate)
+                        Button(L("Controlla ora")) { Updater.check(userInitiated: true) }
+                    }
                 }
             }
-            Section(L("Permessi")) {
+            Section {
                 PermissionRows(permissions: Permission.allCases)
+            } footer: {
                 Text(L("Ogni modulo chiede solo i permessi che gli servono, quando lo attivi."))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section(L("Scorciatoie globali")) {
+            Section {
                 let bindings = HotkeyManager.shared.bindings.values.sorted { $0.title < $1.title }
                 if bindings.isEmpty {
-                    Text(L("Nessuna scorciatoia attiva")).foregroundStyle(.secondary)
+                    LabeledContent(L("Scorciatoie globali")) { Text(L("Nessuna scorciatoia attiva")).foregroundStyle(.secondary) }
                 }
                 ForEach(bindings, id: \.id) { b in
-                    HStack {
-                        Text(b.title)
-                        Spacer()
-                        Text(registry.module(b.owner)?.title ?? "").font(.caption).foregroundStyle(.secondary)
-                        Text(b.combo.display).font(.system(.body, design: .rounded).weight(.semibold))
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(Color.secondary.opacity(0.15)))
+                    LabeledContent(b.title) {
+                        HStack(spacing: 8) {
+                            Text(b.combo.display).font(.system(.body, design: .rounded).weight(.semibold))
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.secondary.opacity(0.15)))
+                            Text(registry.module(b.owner)?.title ?? "").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.columns)
     }
 }

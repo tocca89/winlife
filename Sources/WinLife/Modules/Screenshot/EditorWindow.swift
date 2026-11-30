@@ -181,9 +181,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
 
     private func buildContent() {
         scrollView.documentView = canvas
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = true
-        scrollView.autohidesScrollers = true
+        // Like Shottr: no scroll bars, the canvas pans with the trackpad / scroll wheel.
+        scrollView.hasVerticalScroller = false
+        scrollView.hasHorizontalScroller = false
         scrollView.allowsMagnification = true
         scrollView.minMagnification = 0.05
         scrollView.maxMagnification = 32
