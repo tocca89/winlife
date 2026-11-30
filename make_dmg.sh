@@ -60,7 +60,8 @@ rm -rf "$WORK"
 echo "✓ Creato $DMG ($(du -h "$DMG" | cut -f1))"
 
 # Sign for in-app updates (needs the key created by Scripts/update_keygen.swift)
+# (release.sh sets SKIP_UPDATE_SIGN=1 and signs after notarization: stapling changes the DMG's bytes.)
 rm -f "$DMG.sig"
-if [ "${1:-}" != "--no-layout" ]; then
+if [ "${1:-}" != "--no-layout" ] && [ "${SKIP_UPDATE_SIGN:-0}" != "1" ]; then
   swift Scripts/sign_update.swift "$DMG" || echo "⚠︎ DMG not signed: in-app automatic install won't accept this release."
 fi

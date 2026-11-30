@@ -1,14 +1,17 @@
 #!/bin/bash
-# Builds WinLife.app (release) in ./dist, signed with the first "Apple Development" identity in the keychain
-# (stable signature = macOS keeps the Accessibility / Screen Recording permissions across rebuilds).
-# Falls back to ad-hoc signing when no identity is found. Override with: SIGN_IDENTITY=<sha1 or name> ./build.sh
+# Builds WinLife.app (release) in ./dist.
+# - Default: signed with the first "Apple Development" identity (stable signature = macOS keeps the
+#   Accessibility / Screen Recording permissions across rebuilds); ad-hoc if there is none.
+# - RELEASE=1: signed with the "Developer ID Application" identity, hardened runtime + secure timestamp,
+#   ready for notarization (see release.sh / notarize.sh). Fails if there is no Developer ID.
+# Override the identity with SIGN_IDENTITY=<sha1 or name>. Version: VERSION file (or VERSION=x.y.z env).
 set -euo pipefail
 cd "$(dirname "$0")"
 # Outside ~/Documents: iCloud sync corrupts the build database ("disk I/O error").
 BUILD_DIR="${TMPDIR:-/tmp}/winlife-build"
 swift build -c release --scratch-path "$BUILD_DIR"
-VERSION=0.1.0
-BUILD_NUMBER=1
+VERSION="${VERSION:-$(cat VERSION 2>/dev/null || echo 0.1.0)}"
+BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 APP=dist/WinLife.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library/LaunchDaemons"
@@ -71,6 +74,17 @@ loc fr "WinLife lit les fichiers sélectionnés dans le Finder lorsque vous appu
 loc de "WinLife liest die im Finder ausgewählten Dateien, wenn du ⌃⌥R drückst."
 loc pt "O WinLife lê os arquivos selecionados no Finder quando você pressiona ⌃⌥R."
 
+if [ "${RELEASE:-0}" = "1" ]; then
+  IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Developer ID Application/ {print $2; exit}')}"
+  [ -n "$IDENTITY" ] || { echo "✗ RELEASE=1 needs a 'Developer ID Application' certificate in the keychain"; exit 1; }
+  # Notarization requires the hardened runtime and a secure timestamp on every executable.
+  codesign --force --options runtime --timestamp --identifier "$HELPER_ID" --sign "$IDENTITY" "$APP/Contents/MacOS/WinLifeHelper"
+  codesign --force --options runtime --timestamp --entitlements WinLife.entitlements --sign "$IDENTITY" "$APP"
+  codesign --verify --strict --verbose=1 "$APP"
+  echo "✓ Firmato per la distribuzione (Developer ID) con identità $IDENTITY"
+  echo "✓ Creato $APP"
+  exit 0
+fi
 IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')}"
 if [ -n "$IDENTITY" ]; then
   # The helper is signed first with its own identifier (the helper and the app check each other's

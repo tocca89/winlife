@@ -129,7 +129,7 @@ nonisolated enum Updater {
 /// swaps the app bundle in place (old copy goes to the Trash) and relaunches.
 nonisolated enum AutoInstaller {
     /// Public half of the key created by Scripts/update_keygen.swift. Only DMGs signed with its private half are installed.
-    static let publicKeyBase64 = "cVmfZgQ+wedpxCtZEQ/95T7eiLblYZt5LEOZvR0ayeg="
+    static let publicKeyBase64 = "rsW1SK92zHwCGBYhoqTp04jpKF9TLKGRUnD5YLMb6YM="
 
     static func canInstallInPlace(_ app: URL = Bundle.main.bundleURL) -> Bool {
         let fm = FileManager.default
