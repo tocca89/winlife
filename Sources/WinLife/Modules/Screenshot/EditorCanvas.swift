@@ -36,6 +36,8 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     var onHover: ((ColorValue?) -> Void)?
     /// Tab: copy the hovered pixel's color.
     var onTab: (() -> Void)?
+    /// Esc with nothing selected or pending: the window closes (edits are autosaved).
+    var onEscapeClose: (() -> Void)?
     /// A crop was applied or removed: the controller re-fits the view.
     var onCropApplied: (() -> Void)?
 
@@ -552,9 +554,13 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             return
         case 36, 76: // Return / Enter: apply the pending crop
             if pendingCrop != nil { applyPendingCrop(); return }
-        case 53: // Esc
+        case 53: // Esc: cancel what's in progress; with nothing in progress, close the editor (like Shottr)
             if pendingCrop != nil { cancelPendingCrop(); return }
-            selectedID = nil; measureLine = nil; span = nil; needsDisplay = true
+            if selectedID != nil || measureLine != nil || span != nil {
+                selectedID = nil; measureLine = nil; span = nil; needsDisplay = true
+                return
+            }
+            onEscapeClose?()
             return
         case 123...126: // arrows nudge the selection
             guard selectedID != nil, mods.isEmpty else { super.keyDown(with: event); return }

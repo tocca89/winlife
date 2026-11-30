@@ -111,7 +111,11 @@ final class ScrollingCapture {
         p.orderFrontRegardless()
         p.makeKey()
         panel = p
+        escape.start(onEscape: { [weak self] in self?.stop(cancel: true) },
+                     onReturn: { [weak self] in self?.stop(cancel: false) })
     }
+
+    private let escape = EscapeWatcher()
 
     private func setStatus(_ s: String) { label?.stringValue = s }
 
@@ -119,6 +123,7 @@ final class ScrollingCapture {
     @objc private func cancelTapped() { stop(cancel: true) }
 
     private func stop(cancel: Bool) {
+        escape.stop()
         cancelled = cancel
         running = false
         frameWindow?.orderOut(nil)

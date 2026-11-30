@@ -78,6 +78,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
         canvas.onChange = { [weak self] in self?.documentChanged() }
         canvas.onHover = { [weak self] c in self?.showHover(c) }
         canvas.onTab = { [weak self] in self?.copyHoverColor() }
+        canvas.onEscapeClose = { [weak self] in self?.window.performClose(nil) }
         canvas.onCropApplied = { [weak self] in self?.zoomToFit() }
         canvas.onSelection = { [weak self] in self?.refresh() }
         showHover(nil)

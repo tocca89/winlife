@@ -109,9 +109,14 @@ final class CaptureOverlay {
             self?.mouseMoved()
         }) { monitors.append(m) }
         mouseMoved()
+        escape.start(onEscape: { [weak self] in self?.finish(.cancelled) })
     }
 
+    /// Esc works even when the overlay didn't get keyboard focus (WinLife stays in the background).
+    private let escape = EscapeWatcher()
+
     func finish(_ r: Result) {
+        escape.stop()
         for m in monitors { NSEvent.removeMonitor(m) }
         monitors.removeAll()
         for w in windows { w.orderOut(nil); w.overlay = nil }
