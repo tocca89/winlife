@@ -45,6 +45,7 @@ final class ModuleRegistry {
         SystemMonitorModule(),
         ClipboardModule(),
         ColorPickerModule(),
+        ScreenshotModule(),
     ]
 
     /// Modules currently running.
