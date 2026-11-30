@@ -13,6 +13,8 @@ nonisolated struct WindowInfo: Equatable, Sendable {
     var ownerName: String
     var title: String?
     var alpha: Double
+    /// False for minimized windows, windows of hidden apps and windows on other Spaces (only in `all()`).
+    var isOnScreen: Bool = true
 }
 
 /// Window-server enumeration, front-to-back. Thread-safe (pure CoreGraphics calls), so `nonisolated`.
@@ -23,6 +25,13 @@ nonisolated enum WindowList {
         guard let raw = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else { return [] }
         let all = raw.compactMap(parse)
         return normalOnly ? all.filter(isNormal) : all
+    }
+
+    /// Every layer-0 window the window server knows (on- and off-screen: minimized, hidden apps, other Spaces).
+    /// Used to find the window id of a minimized window that Accessibility reported.
+    static func all() -> [WindowInfo] {
+        guard let raw = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return raw.compactMap(parse).filter { $0.layer == 0 }
     }
 
     /// Frontmost normal window containing an AX point.
@@ -43,7 +52,8 @@ nonisolated enum WindowList {
                           layer: d[kCGWindowLayer as String] as? Int ?? 0,
                           ownerName: d[kCGWindowOwnerName as String] as? String ?? "",
                           title: d[kCGWindowName as String] as? String,
-                          alpha: d[kCGWindowAlpha as String] as? Double ?? 1)
+                          alpha: d[kCGWindowAlpha as String] as? Double ?? 1,
+                          isOnScreen: d[kCGWindowIsOnscreen as String] as? Bool ?? false)
     }
 }
 

@@ -48,6 +48,8 @@ final class ModuleRegistry {
         TrueCloseModule(),
         TrueMinimizeModule(),
         FinderCutModule(),
+        AltTabModule(),
+        DockPreviewModule(),
     ]
 
     /// Modules currently running.
