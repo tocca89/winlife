@@ -233,7 +233,9 @@ nonisolated enum BatteryEngine {
         let targetStep = valid.first { $0 >= target } ?? top
         if chargingAllowed { return targetStep }
         if targetStep <= soc { return targetStep }
-        return valid.last { $0 <= soc }
+        // A pause below every step can't be enforced natively: still cap the charge at the limit's step
+        // (macOS's own 5 % hysteresis then keeps the battery between limit − 5 and limit).
+        return valid.last { $0 <= soc } ?? targetStep
     }
 }
 

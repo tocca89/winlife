@@ -148,7 +148,9 @@ private func run(_ s: BatterySettings, soc: Int, plugged: Bool = true, temp: Dou
     #expect(BatteryEngine.nativeLimit(chargingAllowed: false, soc: 89, target: 80, steps: steps) == 80)
     // Pause below the limit (heat, Sailing): highest step not above the charge.
     #expect(BatteryEngine.nativeLimit(chargingAllowed: false, soc: 89, target: 100, steps: steps) == 85)
-    #expect(BatteryEngine.nativeLimit(chargingAllowed: false, soc: 70, target: 60, steps: steps) == nil)
+    // A pause below every step can't be enforced: the charge is still capped at the limit's step.
+    #expect(BatteryEngine.nativeLimit(chargingAllowed: false, soc: 70, target: 60, steps: steps) == 80)
+    #expect(BatteryEngine.nativeLimit(chargingAllowed: false, soc: 78, target: 80, steps: steps) == 80)
     #expect(BatteryEngine.nativeLimit(chargingAllowed: true, soc: 70, target: 60, steps: []) == 100)
 }
 

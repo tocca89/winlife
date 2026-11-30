@@ -125,7 +125,9 @@ final class BatteryModule: WinLifeModule {
 
     func stop() {
         guard statusItem != nil else { return }
-        release()
+        // Quitting WinLife keeps the user's charge limit in macOS (otherwise every quit/relaunch would put back
+        // the limit found at first start, e.g. AlDente's). Only turning the module off restores it.
+        release(restoreNativeLimit: !ModuleRegistry.shared.isEnabled(self))
         timer?.invalidate()
         timer = nil
         debounce?.cancel()
@@ -348,8 +350,9 @@ final class BatteryModule: WinLifeModule {
         }
     }
 
-    /// Undoes everything WinLife changed (module off, conflict detected).
-    private func release() {
+    /// Undoes what WinLife changed (module off, conflict detected, app quitting). Adapter, charging and LED are
+    /// always given back; the native limit only when `restoreNativeLimit` (not on a plain quit).
+    private func release(restoreNativeLimit: Bool = true) {
         if model.helperStatus == .enabled {
             if !applied.adapter { helper.setAdapter(true) { _ in } }
             if applied.charging == false { helper.setCharging(true) { _ in } }
@@ -358,8 +361,10 @@ final class BatteryModule: WinLifeModule {
         applied.adapter = true
         applied.charging = nil
         applied.led = nil
-        if applied.nativeLimit != nil || defaults.object(forKey: BatteryPrefs.nativeOriginal) != nil {
+        if restoreNativeLimit, applied.nativeLimit != nil || defaults.object(forKey: BatteryPrefs.nativeOriginal) != nil {
             restoreNative()
+        } else {
+            applied.nativeLimit = nil
         }
     }
 
