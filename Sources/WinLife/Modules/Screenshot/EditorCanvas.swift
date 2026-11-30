@@ -12,6 +12,17 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     var color: ShotColor = .red
     /// Stroke width in points (converted to pixels with `imageScale`).
     var strokeWidth: CGFloat = 4
+    /// Drop shadows on new annotations (popover toggle).
+    var shadows = true
+    var arrowStyle: ArrowStyle = .fat
+
+    /// Applies the current style options to a new annotation.
+    private func styled(_ a: Annotation) -> Annotation {
+        var a = a
+        a.shadow = shadows
+        a.arrowStyle = arrowStyle
+        return a
+    }
 
     /// Called after every document change (toolbar state, title).
     var onChange: (() -> Void)?
@@ -92,7 +103,10 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.interpolationQuality = pixelsPerScreenPoint < 1 ? .none : .high
+        // 1 image pixel = 1 device pixel at 100 % (canvas frame = pixels / capture scale). Exact or ≥ 2× zoom: no
+        // resampling (crisp pixels); otherwise high-quality filtering for zoomed-out views.
+        let devicePerImagePixel = (window?.backingScaleFactor ?? imageScale) / pixelsPerScreenPoint
+        ctx.interpolationQuality = devicePerImagePixel >= 1.99 || abs(devicePerImagePixel - 1) < 0.01 ? .none : .high
         AnnotationRenderer.drawUpright(renderer.base, in: bounds, ctx: ctx)
         var list = doc.annotations.map { $0.id == selectedID && moveDelta != .zero ? $0.moved(by: moveDelta) : $0 }
         if let a = inProgress {
@@ -251,13 +265,13 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             case .erase: .erase
             default: .blur
             }
-            inProgress = Annotation(kind: kind, points: [p, p], color: tool == .highlighter && color == .red ? .yellow : color,
-                                    width: pxWidth)
+            inProgress = styled(Annotation(kind: kind, points: [p, p], color: tool == .highlighter && color == .red ? .yellow : color,
+                                           width: pxWidth))
         case .freehand:
-            inProgress = Annotation(kind: .freehand, points: [p], color: color, width: pxWidth)
+            inProgress = styled(Annotation(kind: .freehand, points: [p], color: color, width: pxWidth))
         case .marker:
-            doc.add(Annotation(kind: .marker, points: [p], color: color, width: pxWidth,
-                               size: (3 * strokeWidth + 8) * imageScale))
+            doc.add(styled(Annotation(kind: .marker, points: [p], color: color, width: pxWidth,
+                                      size: Self.markerRadius(stroke: strokeWidth, scale: imageScale))))
             changed()
         case .text:
             beginTextEditing(at: p)
@@ -388,11 +402,18 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
 
     // MARK: Text
 
-    private var fontSize: CGFloat { (12 + 3 * strokeWidth) * imageScale }
+    static let defaultStroke: CGFloat = 4
+    /// Marker radius in pixels for a stroke width in points.
+    static func markerRadius(stroke: CGFloat, scale: CGFloat) -> CGFloat { (2 * stroke + 7) * scale }
+    /// Text size in pixels for a stroke width in points.
+    static func fontSize(stroke: CGFloat, scale: CGFloat) -> CGFloat { (10 + 2.5 * stroke) * scale }
+
+    private var fontSize: CGFloat { Self.fontSize(stroke: strokeWidth, scale: imageScale) }
 
     private func beginTextEditing(at p: CGPoint) {
         let f = NSTextField(string: "")
-        f.font = NSFont.systemFont(ofSize: fontSize)
+        let bold = NSFont.systemFont(ofSize: fontSize, weight: .bold)
+        f.font = NSFont(descriptor: bold.fontDescriptor.withDesign(.rounded) ?? bold.fontDescriptor, size: fontSize) ?? bold
         f.textColor = NSColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: 1)
         f.isBordered = true
         f.drawsBackground = true
@@ -416,8 +437,8 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         f.removeFromSuperview()
         window?.makeFirstResponder(self)
         guard !s.isEmpty else { return }
-        doc.add(Annotation(kind: .text, points: [textOrigin], color: color, width: 0, text: s, size: fontSize,
-                           textSize: AnnotationRenderer.measure(s, size: fontSize)))
+        doc.add(styled(Annotation(kind: .text, points: [textOrigin], color: color, width: pxWidth, text: s, size: fontSize,
+                                  textSize: AnnotationRenderer.measure(s, size: fontSize))))
         changed()
     }
 }

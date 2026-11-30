@@ -304,3 +304,36 @@ private func syntheticPage(width: Int, height: Int) -> GrayBitmap {
     let bmp = try #require(RGBABitmap(image: flat))
     #expect(bmp.rgb(170, 7) == (255, 255, 255))
 }
+
+// MARK: Phase 4: Shottr-style shapes
+
+@Test func fatArrowIsTaperedWithBigHead() {
+    let pts = ShapeGeometry.fatArrow(from: CGPoint(x: 0, y: 0), to: CGPoint(x: 300, y: 0), stroke: 8)
+    #expect(pts.count == 7)
+    #expect(pts[3] == CGPoint(x: 300, y: 0))                     // tip
+    let tail = abs(pts[0].y - pts[6].y), body = abs(pts[1].y - pts[5].y), head = abs(pts[2].y - pts[4].y)
+    #expect(tail < body && body < head)
+    #expect(abs(head - body * 2.8) < 0.01)
+    #expect(tail <= body * 0.3)
+    #expect(ShapeGeometry.fatArrow(from: .zero, to: .zero, stroke: 8).isEmpty)
+    // Width is length-proportional but bounded by the stroke.
+    #expect(ShapeGeometry.fatArrowWidths(stroke: 8, length: 30).body == 20)       // min 2.5 × stroke
+    #expect(ShapeGeometry.fatArrowWidths(stroke: 8, length: 5000).body == 64)     // max 8 × stroke
+    // Fat arrows are easier to hit: the body counts.
+    let a = Annotation(kind: .arrow, points: [.zero, CGPoint(x: 300, y: 0)], width: 8)
+    #expect(a.hitTest(CGPoint(x: 200, y: 14), tolerance: 2))
+    var thin = a
+    thin.arrowStyle = .thin
+    #expect(!thin.hitTest(CGPoint(x: 200, y: 14), tolerance: 2))
+}
+
+@Test func markerPinHasTailAndPixelBlocksAreChunky() {
+    let c = CGPoint(x: 100, y: 100)
+    let pts = ShapeGeometry.markerPin(center: c, radius: 20)
+    let tip = pts.last!
+    #expect(tip.x < c.x && tip.y > c.y)                          // tail points down-left
+    #expect(abs(hypot(tip.x - c.x, tip.y - c.y) - 28.4) < 0.1)
+    #expect(pts.dropLast().allSatisfy { abs(hypot($0.x - c.x, $0.y - c.y) - 20) < 0.001 })
+    #expect(ShapeGeometry.pixelBlock(for: CGRect(x: 0, y: 0, width: 60, height: 40)) == 12)
+    #expect(ShapeGeometry.pixelBlock(for: CGRect(x: 0, y: 0, width: 800, height: 400)) == 50)
+}

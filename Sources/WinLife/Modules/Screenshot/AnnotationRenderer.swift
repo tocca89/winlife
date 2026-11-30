@@ -94,20 +94,46 @@ final class AnnotationRenderer {
 
     // MARK: Annotations
 
-    /// Draws a list in order; spotlights are combined into one dimming layer drawn last.
+    /// Image edits (pixelate, blur, erase, highlighter) first, then the spotlight dimming, then the marks
+    /// (arrows, shapes, markers, text) on top so they stay bright. Order is kept within each layer.
     func drawAll(_ list: [Annotation], in ctx: CGContext) {
-        for a in list where a.kind != .spotlight { draw(a, in: ctx) }
+        let edits: Set<Annotation.Kind> = [.pixelate, .blur, .erase, .highlighter]
+        for a in list where edits.contains(a.kind) { draw(a, in: ctx) }
         let holes = list.filter { $0.kind == .spotlight }.map(\.bounds)
-        guard !holes.isEmpty else { return }
-        ctx.saveGState()
-        ctx.setFillColor(CGColor(gray: 0, alpha: 0.5))
-        ctx.addRect(CGRect(origin: .zero, size: imageSize))
-        for r in holes {
-            let rad = min(12, min(r.width, r.height) / 4)
-            ctx.addPath(CGPath(roundedRect: r, cornerWidth: rad, cornerHeight: rad, transform: nil))
+        if !holes.isEmpty {
+            ctx.saveGState()
+            ctx.setFillColor(CGColor(gray: 0, alpha: 0.45))
+            ctx.addRect(CGRect(origin: .zero, size: imageSize))
+            for r in holes {
+                let rad = min(12, min(r.width, r.height) / 4)
+                ctx.addPath(CGPath(roundedRect: r, cornerWidth: rad, cornerHeight: rad, transform: nil))
+            }
+            ctx.fillPath(using: .evenOdd)
+            ctx.restoreGState()
         }
-        ctx.fillPath(using: .evenOdd)
-        ctx.restoreGState()
+        for a in list where !edits.contains(a.kind) && a.kind != .spotlight { draw(a, in: ctx) }
+    }
+
+    /// Device pixels per user-space unit (on screen this follows the zoom, so shadows keep their proportions).
+    private static func deviceScale(_ ctx: CGContext) -> CGFloat {
+        let m = ctx.userSpaceToDeviceSpaceTransform
+        return max(0.01, hypot(m.a, m.b))
+    }
+
+    /// Soft shadow sized relative to the annotation (`unit` ≈ one point in image pixels).
+    private static func setShadow(_ ctx: CGContext, unit: CGFloat, strength: CGFloat = 1) {
+        let k = deviceScale(ctx) * unit
+        // Shadow offsets are in device space, which is y-up: negative height = downwards.
+        ctx.setShadow(offset: CGSize(width: 0, height: -1.5 * k), blur: 5 * k * strength,
+                      color: CGColor(gray: 0, alpha: 0.35))
+    }
+
+    private static func fill(_ pts: [CGPoint], _ ctx: CGContext) {
+        guard let f = pts.first else { return }
+        ctx.move(to: f)
+        for p in pts.dropFirst() { ctx.addLine(to: p) }
+        ctx.closePath()
+        ctx.fillPath()
     }
 
     func draw(_ a: Annotation, in ctx: CGContext) {
@@ -118,15 +144,33 @@ final class AnnotationRenderer {
         ctx.setLineWidth(a.width)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
+        // ~1 pt in image pixels: strokes are created as points × scale, the default stroke is 4 pt.
+        let unit = max(1, a.width / 4)
+        let shadowed: Set<Annotation.Kind> = [.arrow, .line, .rectangle, .ellipse, .freehand, .marker, .text]
+        if a.shadow, shadowed.contains(a.kind) { Self.setShadow(ctx, unit: unit) }
         switch a.kind {
         case .line:
             guard a.points.count >= 2 else { return }
             ctx.move(to: a.points[0]); ctx.addLine(to: a.points[1]); ctx.strokePath()
         case .arrow:
             guard a.points.count >= 2 else { return }
-            drawArrow(from: a.points[0], to: a.points[1], width: a.width, ctx: ctx)
+            if a.arrowStyle == .fat {
+                ctx.setLineWidth(max(1, a.width * 0.3))
+                let pts = ShapeGeometry.fatArrow(from: a.points[0], to: a.points[1], stroke: a.width)
+                guard let f = pts.first else { return }
+                // Fill + a thin stroke of the same color rounds the corners slightly.
+                ctx.move(to: f)
+                for p in pts.dropFirst() { ctx.addLine(to: p) }
+                ctx.closePath()
+                ctx.drawPath(using: .fillStroke)
+            } else {
+                drawThinArrow(from: a.points[0], to: a.points[1], width: a.width, ctx: ctx)
+            }
         case .rectangle:
-            ctx.stroke(a.bounds)
+            let r = a.bounds
+            let rad = min(a.width * 1.5 + 2, min(r.width, r.height) / 2)
+            ctx.addPath(CGPath(roundedRect: r, cornerWidth: rad, cornerHeight: rad, transform: nil))
+            ctx.strokePath()
         case .ellipse:
             ctx.strokeEllipse(in: a.bounds)
         case .freehand:
@@ -137,8 +181,10 @@ final class AnnotationRenderer {
             ctx.strokePath()
         case .highlighter:
             ctx.setBlendMode(.multiply)
-            ctx.setFillColor(a.color.cgColor.copy(alpha: 0.45) ?? a.color.cgColor)
-            ctx.fill(a.bounds)
+            ctx.setFillColor(a.color.cgColor.copy(alpha: 0.5) ?? a.color.cgColor)
+            let r = a.bounds
+            ctx.addPath(CGPath(roundedRect: r, cornerWidth: min(unit * 2, r.height / 2), cornerHeight: min(unit * 2, r.height / 2), transform: nil))
+            ctx.fillPath()
         case .spotlight:
             // Drawn by `drawAll`; a lone spotlight (in-progress preview) just dims around itself.
             drawAll([a], in: ctx)
@@ -150,26 +196,24 @@ final class AnnotationRenderer {
         case .pixelate, .blur:
             let r = a.bounds.integral.intersection(CGRect(origin: .zero, size: imageSize))
             guard r.width >= 2, r.height >= 2, let img = effect(a.kind, rect: r) else { return }
+            ctx.interpolationQuality = .none
             Self.drawUpright(img, in: r, ctx: ctx)
         case .text:
             guard let p = a.points.first else { return }
-            drawText(a.text, at: p, size: a.size, color: a.color, ctx: ctx)
+            drawText(a.text, at: p, size: a.size, color: a.color, outline: true, ctx: ctx)
         case .marker:
             guard let c = a.points.first else { return }
-            let r = CGRect(x: c.x - a.size, y: c.y - a.size, width: a.size * 2, height: a.size * 2)
-            ctx.fillEllipse(in: r)
-            ctx.setStrokeColor(CGColor(gray: 1, alpha: 1))
-            ctx.setLineWidth(max(1, a.size / 8))
-            ctx.strokeEllipse(in: r.insetBy(dx: a.size / 16, dy: a.size / 16))
+            Self.fill(ShapeGeometry.markerPin(center: c, radius: a.size), ctx)
+            ctx.setShadow(offset: .zero, blur: 0, color: nil)
             let label = "\(a.number)"
-            let fs = a.size * (label.count > 1 ? 0.95 : 1.15)
+            let fs = a.size * (label.count > 1 ? 1.0 : 1.2)
             let sz = Self.measure(label, size: fs, bold: true)
             drawText(label, at: CGPoint(x: c.x - sz.width / 2, y: c.y - sz.height / 2), size: fs,
-                     color: ShotColor(r: 1, g: 1, b: 1), bold: true, ctx: ctx)
+                     color: ShotColor(r: 1, g: 1, b: 1), outline: false, ctx: ctx)
         }
     }
 
-    private func drawArrow(from s: CGPoint, to e: CGPoint, width: CGFloat, ctx: CGContext) {
+    private func drawThinArrow(from s: CGPoint, to e: CGPoint, width: CGFloat, ctx: CGContext) {
         let angle = atan2(e.y - s.y, e.x - s.x)
         let len = hypot(e.x - s.x, e.y - s.y)
         let head = min(max(width * 4, 12), len * 0.6)
@@ -185,21 +229,27 @@ final class AnnotationRenderer {
 
     // MARK: Text
 
+    /// Bold, rounded system font (SF Pro Rounded) used for text annotations and marker numbers.
     private static func font(_ size: CGFloat, bold: Bool) -> CTFont {
-        CTFontCreateUIFontForLanguage(bold ? .emphasizedSystem : .system, size, nil)
-            ?? CTFontCreateWithName("Helvetica" as CFString, size, nil)
+        let base = NSFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+        let desc = base.fontDescriptor.withDesign(.rounded) ?? base.fontDescriptor
+        return (NSFont(descriptor: desc, size: size) ?? base) as CTFont
     }
 
-    private static func line(_ s: String, size: CGFloat, bold: Bool, color: CGColor) -> CTLine {
-        let attrs: [NSAttributedString.Key: Any] = [
+    private static func line(_ s: String, size: CGFloat, bold: Bool, color: CGColor, strokeWidth: CGFloat = 0) -> CTLine {
+        var attrs: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font(size, bold: bold),
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
         ]
+        if strokeWidth > 0 {
+            attrs[NSAttributedString.Key(kCTStrokeWidthAttributeName as String)] = strokeWidth
+            attrs[NSAttributedString.Key(kCTStrokeColorAttributeName as String)] = color
+        }
         return CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: attrs))
     }
 
     /// Size of (possibly multi-line) text, used for layout and hit-testing.
-    static func measure(_ text: String, size: CGFloat, bold: Bool = false) -> CGSize {
+    static func measure(_ text: String, size: CGFloat, bold: Bool = true) -> CGSize {
         let lines = text.components(separatedBy: "\n")
         var w: CGFloat = 0
         for l in lines {
@@ -213,15 +263,25 @@ final class AnnotationRenderer {
         return CTFontGetAscent(f) + CTFontGetDescent(f) + CTFontGetLeading(f)
     }
 
-    private func drawText(_ text: String, at p: CGPoint, size: CGFloat, color: ShotColor, bold: Bool = false, ctx: CGContext) {
-        let f = Self.font(size, bold: bold)
-        let lh = Self.lineHeight(size, bold: bold)
+    /// Text in bold rounded type; `outline` adds a contrasting halo so it reads on any background.
+    private func drawText(_ text: String, at p: CGPoint, size: CGFloat, color: ShotColor, outline: Bool, ctx: CGContext) {
+        let f = Self.font(size, bold: true)
+        let lh = Self.lineHeight(size, bold: true)
+        let luminance = 0.299 * color.r + 0.587 * color.g + 0.114 * color.b
+        let halo = luminance > 0.6 ? CGColor(gray: 0, alpha: 0.85) : CGColor(gray: 1, alpha: 1)
         ctx.saveGState()
         // Glyphs are drawn y-up: flip the text matrix for our y-down space.
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         for (i, l) in text.components(separatedBy: "\n").enumerated() {
-            ctx.textPosition = CGPoint(x: p.x, y: p.y + CGFloat(i) * lh + CTFontGetAscent(f))
-            CTLineDraw(Self.line(l, size: size, bold: bold, color: color.cgColor), ctx)
+            let pos = CGPoint(x: p.x, y: p.y + CGFloat(i) * lh + CTFontGetAscent(f))
+            if outline {
+                // Stroke width is a percentage of the font size; the halo sits under the fill.
+                ctx.textPosition = pos
+                CTLineDraw(Self.line(l, size: size, bold: true, color: halo, strokeWidth: 22), ctx)
+                ctx.setShadow(offset: .zero, blur: 0, color: nil)
+            }
+            ctx.textPosition = pos
+            CTLineDraw(Self.line(l, size: size, bold: true, color: color.cgColor), ctx)
         }
         ctx.restoreGState()
     }
@@ -255,6 +315,17 @@ final class AnnotationRenderer {
         return color
     }
 
+    private func pixelated(_ r: CGRect) -> CGImage? {
+        let block = ShapeGeometry.pixelBlock(for: r)
+        let cols = max(1, Int((r.width / block).rounded(.up))), rows = max(1, Int((r.height / block).rounded(.up)))
+        guard let crop = base.cropping(to: r), let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let small = CGContext(data: nil, width: cols, height: rows, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        small.interpolationQuality = .high
+        small.draw(crop, in: CGRect(x: 0, y: 0, width: cols, height: rows))
+        return small.makeImage()
+    }
+
     private func effect(_ kind: Annotation.Kind, rect r: CGRect) -> CGImage? {
         let key = "\(kind.rawValue)|\(r.minX),\(r.minY),\(r.width),\(r.height)"
         if let c = effectCache[key] { return c }
@@ -264,11 +335,12 @@ final class AnnotationRenderer {
         let input = CIImage(cgImage: base).clampedToExtent()
         let output: CIImage?
         if kind == .pixelate {
-            let f = CIFilter(name: "CIPixellate")
-            f?.setValue(input, forKey: kCIInputImageKey)
-            f?.setValue(max(6, min(r.width, r.height) / 10), forKey: kCIInputScaleKey)
-            f?.setValue(CIVector(x: ciRect.minX, y: ciRect.minY), forKey: kCIInputCenterKey)
-            output = f?.outputImage
+            // Average each block (downscale), then show it with hard edges: unlike CIPixellate, which samples
+            // one pixel per block, the result has no stray sharp details and text is unreadable.
+            guard let img = pixelated(r) else { return nil }
+            if effectCache.count > 64 { effectCache.removeAll() }
+            effectCache[key] = img
+            return img
         } else {
             let f = CIFilter(name: "CIGaussianBlur")
             f?.setValue(input, forKey: kCIInputImageKey)

@@ -50,6 +50,49 @@ nonisolated enum EditorTool: String, CaseIterable, Sendable {
     }
 }
 
+/// Arrow look: Shottr's fat tapered arrow, or a thin line with a head.
+nonisolated enum ArrowStyle: String, Sendable { case fat, thin }
+
+/// Pure geometry of the Shottr-style shapes (image pixels, y down). Unit-tested.
+nonisolated enum ShapeGeometry {
+    /// Widths of the fat arrow for a given stroke and length: tail, body (at the head) and head.
+    static func fatArrowWidths(stroke: CGFloat, length: CGFloat) -> (tail: CGFloat, body: CGFloat, head: CGFloat, headLength: CGFloat) {
+        let body = min(max(length * 0.11, stroke * 2.5), stroke * 8)
+        let head = body * 2.8
+        let headLength = min(head * 0.95, length * 0.5)
+        return (max(body * 0.22, stroke * 0.5), body, head, headLength)
+    }
+
+    /// Filled outline of the fat arrow from tail `s` to tip `e`: tail → body → head → tip → back.
+    static func fatArrow(from s: CGPoint, to e: CGPoint, stroke: CGFloat) -> [CGPoint] {
+        let len = hypot(e.x - s.x, e.y - s.y)
+        guard len > 0.5 else { return [] }
+        let w = fatArrowWidths(stroke: stroke, length: len)
+        let ux = (e.x - s.x) / len, uy = (e.y - s.y) / len   // along the arrow
+        let px = -uy, py = ux                                  // perpendicular
+        let base = CGPoint(x: e.x - ux * w.headLength, y: e.y - uy * w.headLength)
+        func off(_ p: CGPoint, _ d: CGFloat) -> CGPoint { CGPoint(x: p.x + px * d, y: p.y + py * d) }
+        return [off(s, w.tail / 2), off(base, w.body / 2), off(base, w.head / 2), e,
+                off(base, -w.head / 2), off(base, -w.body / 2), off(s, -w.tail / 2)]
+    }
+
+    /// Badge outline: a circle with a short pointed tail towards the bottom-left (like a map pin).
+    static func markerPin(center c: CGPoint, radius r: CGFloat, steps: Int = 48) -> [CGPoint] {
+        let dir: CGFloat = .pi * 0.75              // down-left in y-down space
+        let half: CGFloat = .pi / 5.5
+        var pts: [CGPoint] = []
+        for i in 0...steps {
+            let a = dir + half + (2 * .pi - 2 * half) * CGFloat(i) / CGFloat(steps)
+            pts.append(CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r))
+        }
+        pts.append(CGPoint(x: c.x + cos(dir) * r * 1.42, y: c.y + sin(dir) * r * 1.42))
+        return pts
+    }
+
+    /// Pixelate block size for a region: chunky enough that text can't be read.
+    static func pixelBlock(for r: CGRect) -> CGFloat { max(12, (min(r.width, r.height) / 8).rounded()) }
+}
+
 /// sRGB color with alpha, components 0...1.
 nonisolated struct ShotColor: Equatable, Sendable {
     var r: Double, g: Double, b: Double, a: Double = 1
@@ -75,6 +118,9 @@ nonisolated struct Annotation: Equatable, Sendable, Identifiable {
     var number: Int = 0
     /// Text bounds measured at creation (the model stays free of font code).
     var textSize: CGSize = .zero
+    /// Soft drop shadow under arrows, shapes, markers and text.
+    var shadow = true
+    var arrowStyle: ArrowStyle = .fat
 
     /// Normalized rect between the first two points (or the text / marker box).
     var bounds: CGRect {
@@ -107,7 +153,12 @@ nonisolated struct Annotation: Equatable, Sendable, Identifiable {
         switch kind {
         case .arrow, .line:
             guard points.count >= 2 else { return false }
-            return Self.distance(p, segment: points[0], points[1]) <= tol
+            var t = tol
+            if kind == .arrow, arrowStyle == .fat {
+                let len = hypot(points[1].x - points[0].x, points[1].y - points[0].y)
+                t = tolerance + ShapeGeometry.fatArrowWidths(stroke: width, length: len).body / 2
+            }
+            return Self.distance(p, segment: points[0], points[1]) <= t
         case .freehand:
             if points.count == 1 { return hypot(p.x - points[0].x, p.y - points[0].y) <= tol }
             return zip(points, points.dropFirst()).contains { Self.distance(p, segment: $0, $1) <= tol }

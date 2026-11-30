@@ -60,6 +60,11 @@ if args.count >= 3, args[1] == "--snapshot-welcome" {
     exit(0)
 }
 
+// WinLife --snapshot-editor|--snapshot-export <in.png> <out.png> [--demo]: screenshot editor design/quality check
+if args.count >= 4, args[1] == "--snapshot-editor" || args[1] == "--snapshot-export" {
+    exit(ScreenshotModule.snapshot(args: Array(args[1...])))
+}
+
 // WinLife --check-update [pretend-current-version]: queries GitHub and prints the result (testing)
 if args.count >= 2, args[1] == "--check-update" {
     let current = args.count >= 3 ? args[2] : Updater.currentVersion
