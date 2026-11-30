@@ -116,8 +116,9 @@ nonisolated struct ThumbnailRequest: Sendable, Hashable {
 }
 
 /// Window thumbnails through ScreenCaptureKit (needs `.screenRecording`), with a short cache so Alt-Tab and
-/// Dock Preview can ask again and again without re-capturing. Minimized windows can't be captured: callers show
-/// the app icon instead.
+/// Dock Preview can ask again and again without re-capturing. Minimized or hidden windows can't be captured
+/// (ScreenCaptureKit refuses off-screen windows), so the last image seen while each window was visible is kept
+/// (`lastKnown`) and shown instead, like DockDoor does. `remember(_:)` keeps that image fresh for the focused window.
 final class WindowThumbnails {
     static let shared = WindowThumbnails()
 
@@ -130,6 +131,12 @@ final class WindowThumbnails {
     }
 
     private var cache: [CGWindowID: Entry] = [:]
+    /// Last successful capture of each window, kept until the window is gone (capped, oldest dropped first).
+    private var lastKnown: [CGWindowID: CGImage] = [:]
+    private var lastKnownOrder: [CGWindowID] = []
+    private let lastKnownLimit = 200
+    private var lastRemembered: [CGWindowID: Date] = [:]
+    private var remembering: Set<CGWindowID> = []
 
     /// Thumbnails for the requested windows (missing ones failed or aren't capturable). Cached images are reused
     /// when fresh and at least ~90 % of the requested width.
@@ -147,12 +154,53 @@ final class WindowThumbnails {
         let time = Date()
         for (id, image) in fresh {
             cache[id] = Entry(image: image, time: time)
+            store(id, image)
             result[id] = image
         }
         return result
     }
 
     func invalidate(_ id: CGWindowID) { cache.removeValue(forKey: id) }
+
+    /// The image the window had the last time it was visible (for minimized / hidden windows).
+    func lastKnownImage(_ id: CGWindowID) -> CGImage? { lastKnown[id] }
+
+    /// Captures the window in the background (at most every `interval` seconds per window) so that its image is
+    /// available after it gets minimized. Called for the focused window; no-op without Screen Recording.
+    func remember(_ id: CGWindowID, windowSize: CGSize, interval: TimeInterval = 4) {
+        let now = Date()
+        if let t = lastRemembered[id], now.timeIntervalSince(t) < interval { return }
+        guard !remembering.contains(id), CGPreflightScreenCaptureAccess(), windowSize.width > 0, windowSize.height > 0 else { return }
+        lastRemembered[id] = now
+        remembering.insert(id)
+        // Large enough for the biggest tile (300 pt) on a Retina display.
+        let pixels = ThumbnailSizing.pixelSize(window: windowSize, box: CGSize(width: 300, height: 190), scale: 2)
+        Task {
+            let fresh = await ThumbnailCapture.capture([ThumbnailRequest(windowID: id, pixelSize: pixels)])
+            remembering.remove(id)
+            if let image = fresh[id] { store(id, image) }
+        }
+    }
+
+    /// Drops images of windows that no longer exist.
+    func prune(keeping alive: Set<CGWindowID>) {
+        lastKnownOrder.removeAll { !alive.contains($0) }
+        lastKnown = lastKnown.filter { alive.contains($0.key) }
+        lastRemembered = lastRemembered.filter { alive.contains($0.key) }
+    }
+
+    private func store(_ id: CGWindowID, _ image: CGImage) {
+        // Keep the larger image: a small tile capture shouldn't replace a sharper remembered one.
+        if let old = lastKnown[id], old.width > image.width, lastKnownOrder.contains(id) {
+            lastKnownOrder.removeAll { $0 == id }
+            lastKnownOrder.append(id)
+            return
+        }
+        lastKnown[id] = image
+        lastKnownOrder.removeAll { $0 == id }
+        lastKnownOrder.append(id)
+        while lastKnownOrder.count > lastKnownLimit { lastKnown.removeValue(forKey: lastKnownOrder.removeFirst()) }
+    }
 }
 
 /// The ScreenCaptureKit calls, off the main actor.

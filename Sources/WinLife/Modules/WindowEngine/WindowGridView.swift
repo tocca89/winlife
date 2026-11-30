@@ -66,10 +66,18 @@ final class WindowGridPanel: NSPanel {
             guard w.state == .normal, let id = w.windowID else { return nil }
             return ThumbnailRequest(windowID: id, pixelSize: ThumbnailSizing.pixelSize(window: w.frame.size, box: box, scale: scale))
         }
+        // Minimized / hidden windows can't be captured: show the image they had when last visible.
+        var out = self.images
+        for w in snapshot where w.state != .normal {
+            if let id = w.windowID, let cg = WindowThumbnails.shared.lastKnownImage(id) {
+                out[w.key] = NSImage(cgImage: cg, size: NSSize(width: CGFloat(cg.width) / scale, height: CGFloat(cg.height) / scale))
+            }
+        }
+        self.images = out
         guard !requests.isEmpty else { return }
         let images = await WindowThumbnails.shared.images(for: requests)
         guard snapshot.map(\.key) == items.map(\.key) else { return }
-        var out = self.images
+        out = self.images
         for w in snapshot {
             if let id = w.windowID, let cg = images[id] {
                 out[w.key] = NSImage(cgImage: cg, size: NSSize(width: CGFloat(cg.width) / scale, height: CGFloat(cg.height) / scale))
@@ -124,6 +132,15 @@ struct WindowTileView: View {
                     Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                         .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                        .opacity(item.state == .normal ? 1 : 0.75)
+                        .overlay(alignment: .bottomTrailing) {
+                            if let note = stateNote {
+                                Text(note).font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(.thinMaterial, in: Capsule())
+                                    .padding(5)
+                            }
+                        }
                 } else {
                     VStack(spacing: 6) {
                         Image(nsImage: item.appIcon).resizable().frame(width: min(64, box.height * 0.6), height: min(64, box.height * 0.6))

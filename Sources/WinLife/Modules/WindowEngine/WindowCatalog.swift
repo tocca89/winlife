@@ -226,7 +226,16 @@ final class WindowActivity {
               front.processIdentifier != ProcessInfo.processInfo.processIdentifier,
               let top = WindowList.onScreen().first, top.pid == front.processIdentifier else { return }
         if mru.keys.first != .window(top.id) { mru.touch(.window(top.id)) }
+        // Keep a recent image of the focused window: once it is minimized it can no longer be captured.
+        WindowThumbnails.shared.remember(top.id, windowSize: top.frame.size)
+        pruneCounter += 1
+        if pruneCounter >= 120 { // about once a minute
+            pruneCounter = 0
+            WindowThumbnails.shared.prune(keeping: Set(WindowList.all().map(\.id)))
+        }
     }
+
+    private var pruneCounter = 0
 
     private func isRegular(_ pid: pid_t) -> Bool {
         pid != ProcessInfo.processInfo.processIdentifier && NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular
