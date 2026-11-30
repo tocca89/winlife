@@ -144,7 +144,10 @@ private func run(_ s: BatterySettings, soc: Int, plugged: Bool = true, temp: Dou
     #expect(BatteryEngine.nativeLimit(chargingAllowed: true, soc: 50, target: 80, steps: steps) == 80)
     #expect(BatteryEngine.nativeLimit(chargingAllowed: true, soc: 50, target: 83, steps: steps) == 85)
     #expect(BatteryEngine.nativeLimit(chargingAllowed: true, soc: 50, target: 100, steps: steps) == 100)
-    #expect(BatteryEngine.nativeLimit(chargingAllowed: false, soc: 89, target: 80, steps: steps) == 85)
+    // Above the limit: macOS gets the user's limit step itself (shows 80, like AlDente).
+    #expect(BatteryEngine.nativeLimit(chargingAllowed: false, soc: 89, target: 80, steps: steps) == 80)
+    // Pause below the limit (heat, Sailing): highest step not above the charge.
+    #expect(BatteryEngine.nativeLimit(chargingAllowed: false, soc: 89, target: 100, steps: steps) == 85)
     #expect(BatteryEngine.nativeLimit(chargingAllowed: false, soc: 70, target: 60, steps: steps) == nil)
     #expect(BatteryEngine.nativeLimit(chargingAllowed: true, soc: 70, target: 60, steps: []) == 100)
 }

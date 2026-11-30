@@ -223,12 +223,16 @@ nonisolated enum BatteryEngine {
     /// charging switch when the SMC has no inhibit key.
     /// - allow: the smallest step at or above `target` (the limit, or 100 for top-up / calibration), so macOS
     ///   itself stops exactly at the limit when it is a step;
-    /// - inhibit: the highest step not above the current charge.
+    /// - inhibit: the limit's own step when the charge is already at or above it (macOS then shows and keeps
+    ///   the user's limit, like AlDente), otherwise the highest step not above the current charge (pauses below
+    ///   the limit: Sailing, heat).
     /// nil when inhibiting is impossible natively (charge below every step).
     static func nativeLimit(chargingAllowed: Bool, soc: Int, target: Int, steps: [Int]) -> Int? {
         let valid = steps.filter { (1...100).contains($0) }.sorted()
         guard let top = valid.last else { return chargingAllowed ? 100 : nil }
-        if chargingAllowed { return valid.first { $0 >= target } ?? top }
+        let targetStep = valid.first { $0 >= target } ?? top
+        if chargingAllowed { return targetStep }
+        if targetStep <= soc { return targetStep }
         return valid.last { $0 <= soc }
     }
 }

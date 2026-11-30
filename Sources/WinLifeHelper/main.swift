@@ -215,30 +215,40 @@ func registerSleepHandler(_ box: PowerBox, queue: DispatchQueue) {
 
 // MARK: - Main
 
-let controller = Controller()
-// A previous instance may have been killed with the adapter off or charging inhibited: start clean.
-// The app re-applies its state within seconds of connecting.
-controller.restore(reason: "launch", force: true)
+/// Daemon setup. Top-level code in main.swift is main-actor isolated in Swift 6, but the signal, watchdog and
+/// sleep handlers below run on `powerQueue`: closures created at top level would inherit the main actor and
+/// trip the runtime isolation checks ("data race detected"). Building everything inside a nonisolated function
+/// keeps those closures nonisolated; `Controller` is thread-safe (see its declaration).
+nonisolated enum HelperMain {
+    static func run() -> Never {
+        let controller = Controller()
+        // A previous instance may have been killed with the adapter off or charging inhibited: start clean.
+        // The app re-applies its state within seconds of connecting.
+        controller.restore(reason: "launch", force: true)
 
-let powerQueue = DispatchQueue(label: "app.winlife.helper.power")
-registerSleepHandler(PowerBox(controller), queue: powerQueue)
+        let powerQueue = DispatchQueue(label: "app.winlife.helper.power")
+        registerSleepHandler(PowerBox(controller), queue: powerQueue)
 
-signal(SIGTERM, SIG_IGN)
-let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: powerQueue)
-termSource.setEventHandler {
-    controller.restore(reason: "SIGTERM", force: true)
-    exit(0)
+        signal(SIGTERM, SIG_IGN)
+        let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: powerQueue)
+        termSource.setEventHandler {
+            controller.restore(reason: "SIGTERM", force: true)
+            exit(0)
+        }
+        termSource.resume()
+
+        let watchdogTimer = DispatchSource.makeTimerSource(queue: powerQueue)
+        watchdogTimer.schedule(deadline: .now() + 60, repeating: 60)
+        watchdogTimer.setEventHandler { controller.watchdog() }
+        watchdogTimer.resume()
+
+        let delegate = ListenerDelegate(controller)
+        let listener = NSXPCListener(machServiceName: HelperConstants.machServiceName)
+        listener.delegate = delegate
+        listener.resume()
+        log("started, version \(HelperConstants.version), keys \(controller.capabilities)")
+        dispatchMain()
+    }
 }
-termSource.resume()
 
-let watchdogTimer = DispatchSource.makeTimerSource(queue: powerQueue)
-watchdogTimer.schedule(deadline: .now() + 60, repeating: 60)
-watchdogTimer.setEventHandler { controller.watchdog() }
-watchdogTimer.resume()
-
-let delegate = ListenerDelegate(controller)
-let listener = NSXPCListener(machServiceName: HelperConstants.machServiceName)
-listener.delegate = delegate
-listener.resume()
-log("started, version \(HelperConstants.version), keys \(controller.capabilities)")
-dispatchMain()
+HelperMain.run()
