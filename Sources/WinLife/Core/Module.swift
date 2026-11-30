@@ -45,6 +45,8 @@ final class ModuleRegistry {
         SystemMonitorModule(),
         ClipboardModule(),
         ColorPickerModule(),
+        AltTabModule(),
+        DockPreviewModule(),
     ]
 
     /// Modules currently running.

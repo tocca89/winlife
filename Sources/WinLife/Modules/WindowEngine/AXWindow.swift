@@ -174,6 +174,29 @@ struct AXWindow: Hashable {
         AXUIElementPerformAction(element, AXAttr.raiseAction as CFString)
         app?.activate()
     }
+
+    /// Full "switch to this window": unhides the app, restores the window if minimized, raises it and makes its
+    /// app frontmost. Since macOS 14 `NSRunningApplication.activate()` from a background app may be ignored,
+    /// so the app is also brought forward through Accessibility (`AXFrontmost`), which the system honors.
+    func focus() {
+        let app = self.app
+        if app?.isHidden == true { app?.unhide() }
+        if isMinimized { setMinimized(false) }
+        if let pid { AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), AXAttr.frontmost as CFString, kCFBooleanTrue) }
+        raise()
+    }
+
+    @discardableResult
+    func setMinimized(_ on: Bool) -> Bool {
+        AXUIElementSetAttributeValue(element, AXAttr.minimized as CFString, on ? kCFBooleanTrue : kCFBooleanFalse) == .success
+    }
+
+    /// Presses the window's close button (the app may still ask to save).
+    @discardableResult
+    func close() -> Bool {
+        guard let button = AXAttr.element(element, AXAttr.closeButton) else { return false }
+        return AXUIElementPerformAction(button, AXAttr.pressAction as CFString) == .success
+    }
 }
 
 /// Accessibility attribute names (the `kAX…` CFSTR macros, spelled out) and typed readers.
@@ -195,6 +218,51 @@ enum AXAttr {
     static let raiseAction = "AXRaise"
     static let windowRole = "AXWindow"
     static let standardWindowSubrole = "AXStandardWindow"
+    static let dialogSubrole = "AXDialog"
+    static let closeButton = "AXCloseButton"
+    static let pressAction = "AXPress"
+    static let frontmost = "AXFrontmost"
+    static let children = "AXChildren"
+    static let selectedChildren = "AXSelectedChildren"
+    static let url = "AXURL"
+    static let listRole = "AXList"
+    static let applicationDockItemSubrole = "AXApplicationDockItem"
+    static let selectedChildrenChangedNotification = "AXSelectedChildrenChanged"
+
+    /// An array attribute of UI elements (children, selected children…); non-element values are skipped.
+    static func elements(_ e: AXUIElement, _ attr: String) -> [AXUIElement] {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(e, attr as CFString, &ref) == .success,
+              let list = ref as? [AnyObject] else { return [] }
+        return list.compactMap { obj in
+            guard CFGetTypeID(obj) == AXUIElementGetTypeID() else { return nil }
+            return (obj as! AXUIElement) // type checked on the line above
+        }
+    }
+
+    static func url(_ e: AXUIElement, _ attr: String) -> URL? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(e, attr as CFString, &ref) == .success else { return nil }
+        if let u = ref as? URL { return u }
+        if let s = ref as? String { return URL(string: s) }
+        return nil
+    }
+
+    static func point(_ e: AXUIElement, _ attr: String) -> CGPoint? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(e, attr as CFString, &ref) == .success,
+              let ref, CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
+        var p = CGPoint.zero
+        return AXValueGetValue(ref as! AXValue, .cgPoint, &p) ? p : nil // type checked above
+    }
+
+    static func size(_ e: AXUIElement, _ attr: String) -> CGSize? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(e, attr as CFString, &ref) == .success,
+              let ref, CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
+        var s = CGSize.zero
+        return AXValueGetValue(ref as! AXValue, .cgSize, &s) ? s : nil // type checked above
+    }
 
     static func element(_ e: AXUIElement, _ attr: String) -> AXUIElement? {
         var ref: CFTypeRef?
