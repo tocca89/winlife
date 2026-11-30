@@ -21,27 +21,3 @@ private func quit(count: Int? = 0, had: Bool = true, id: String? = "com.foo.app"
     #expect(!TrueCloseLogic.defaultExcluded.contains("com.apple.Terminal"))
 }
 @Test func parsesExclusionList() { #expect(TrueCloseLogic.parse(" a \n\nb\n") == ["a", "b"]) }
-
-@Test func minimizeStartFromUnsetStoresUnset() {
-    #expect(TrueMinimizeLogic.planStart(current: nil, storedPrevious: nil) == .init(storePrevious: "unset", write: true))
-}
-@Test func minimizeStartFromFalseStoresFalse() {
-    #expect(TrueMinimizeLogic.planStart(current: false, storedPrevious: nil) == .init(storePrevious: "false", write: true))
-}
-@Test func minimizeStartAlreadyOnChangesNothing() {
-    #expect(TrueMinimizeLogic.planStart(current: true, storedPrevious: nil) == .init(storePrevious: nil, write: false))
-}
-@Test func minimizeStartKeepsOlderStoredValue() {
-    #expect(TrueMinimizeLogic.planStart(current: false, storedPrevious: "false") == .init(storePrevious: nil, write: true))
-    #expect(TrueMinimizeLogic.planStart(current: true, storedPrevious: "unset") == .init(storePrevious: nil, write: false))
-}
-@Test func minimizeStopRestores() {
-    #expect(TrueMinimizeLogic.planStop(current: true, storedPrevious: "false") == .set(false))
-    #expect(TrueMinimizeLogic.planStop(current: true, storedPrevious: "unset") == .remove)
-    #expect(TrueMinimizeLogic.planStop(current: false, storedPrevious: "true") == .set(true))
-}
-@Test func minimizeStopSkipsWhenUnchangedOrNothingStored() {
-    #expect(TrueMinimizeLogic.planStop(current: true, storedPrevious: nil) == .none)
-    #expect(TrueMinimizeLogic.planStop(current: false, storedPrevious: "false") == .none)
-    #expect(TrueMinimizeLogic.planStop(current: nil, storedPrevious: "unset") == .none)
-}

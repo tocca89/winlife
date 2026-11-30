@@ -46,7 +46,6 @@ final class ModuleRegistry {
         ClipboardModule(),
         ColorPickerModule(),
         TrueCloseModule(),
-        TrueMinimizeModule(),
         FinderCutModule(),
         AltTabModule(),
         DockPreviewModule(),
