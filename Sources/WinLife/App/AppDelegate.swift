@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         NotificationCenter.default.addMainObserver(forName: Jobs.changed) { [weak self] _ in self?.jobsChanged() }
 
+        AXSetup.configure()
         ModuleRegistry.shared.startEnabled()
 
         // WinLife --open-settings <module id|general>: opens that Settings page at launch (testing, screenshots)
