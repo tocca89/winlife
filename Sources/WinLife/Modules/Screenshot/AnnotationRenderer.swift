@@ -63,9 +63,15 @@ final class AnnotationRenderer {
         return ctx.makeImage()
     }
 
+    /// The canvas area annotations may use (see `CanvasGeometry.world`); set by the editor.
+    var world: CGRect?
+
     private func flattenContent(_ doc: AnnotationDocument) -> CGImage? {
-        let w = base.width, h = base.height
+        let rect = CanvasGeometry.exportRect(imageSize: imageSize, crop: doc.crop, annotations: doc.annotations, world: world)
+        let w = Int(rect.width), h = Int(rect.height)
+        guard w > 0, h > 0 else { return nil }
         // Keep the capture's color space (Display P3 etc.); fall back to sRGB if a context can't use it.
+        // Areas outside the image (annotations drawn beyond it) stay transparent.
         let info = CGImageAlphaInfo.premultipliedLast.rawValue
         let spaces = [base.colorSpace, CGColorSpace(name: CGColorSpace.sRGB)].compactMap { $0 }
         guard let ctx = spaces.lazy.compactMap({
@@ -73,14 +79,10 @@ final class AnnotationRenderer {
         }).first else { return nil }
         ctx.translateBy(x: 0, y: CGFloat(h))
         ctx.scaleBy(x: 1, y: -1)
-        Self.drawUpright(base, in: CGRect(x: 0, y: 0, width: w, height: h), ctx: ctx)
+        ctx.translateBy(x: -rect.minX, y: -rect.minY)
+        Self.drawUpright(base, in: CGRect(origin: .zero, size: imageSize), ctx: ctx)
         drawAll(doc.annotations, in: ctx)
-        guard let full = ctx.makeImage() else { return nil }
-        if let c = doc.crop?.integral, c.width >= 1, c.height >= 1 {
-            // makeImage is top-left addressed for cropping, matching our y-down pixel coordinates.
-            return full.cropping(to: c) ?? full
-        }
-        return full
+        return ctx.makeImage()
     }
 
     /// CGContext.draw flips images in a y-down context: undo that locally.

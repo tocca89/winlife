@@ -28,6 +28,11 @@ extension ScreenshotModule {
             }
             c.canvas.tool = .arrow
         }
+        if args.contains("--crop") {
+            let r = c.canvas.imageRect
+            c.canvas.mutateDocument { $0.setCrop(CGRect(x: r.width * 0.3, y: r.height * 0.2, width: r.width * 0.4, height: r.height * 0.45).integral) }
+            c.zoomToFit()
+        }
         // The theme frame includes the title bar and its toolbar.
         guard let root = c.window.contentView?.superview ?? c.window.contentView else { return 1 }
         root.layoutSubtreeIfNeeded()
@@ -83,6 +88,8 @@ extension ScreenshotModule {
         let stroke = EditorCanvas.defaultStroke * scale
         var list: [Annotation] = [
             Annotation(kind: .arrow, points: [p(0.18, 0.62), p(0.34, 0.42)], color: .red, width: stroke),
+            // Starts on the image and ends outside it: the canvas (and the export) grow to include it.
+            Annotation(kind: .arrow, points: [p(0.86, 0.80), p(1.10, 1.12)], color: .red, width: stroke),
             Annotation(kind: .rectangle, points: [p(0.42, 0.18), p(0.62, 0.32)], color: .red, width: stroke),
             Annotation(kind: .ellipse, points: [p(0.66, 0.2), p(0.82, 0.34)], color: .red, width: stroke),
             Annotation(kind: .highlighter, points: [p(0.42, 0.40), p(0.70, 0.44)], color: .yellow, width: stroke),

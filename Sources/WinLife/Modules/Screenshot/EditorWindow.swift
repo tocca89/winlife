@@ -2,30 +2,40 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// Shottr-like editor: one compact row of icon buttons in the title bar (actions, tools, style), live pixel
-/// color / image size / zoom on the right, and the screenshot centered with a shadow on a neutral canvas.
+/// color / file / image size / zoom on the right, and the screenshot centered with a shadow on a large neutral
+/// canvas where annotations may extend beyond the image.
 final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     private static var open: [EditorWindowController] = []
 
     let window: EditorWindow
     let canvas: EditorCanvas
-    private let container: CanvasContainer
     private let scrollView = ZoomScrollView()
     private let scale: CGFloat
     private var toolButtons: [EditorTool: ToolButton] = [:]
     private let backdropButton = ToolButton()
     private let styleButton = StyleDotButton()
+    private let dragButton = DragOutButton()
     private let hoverSwatch = SwatchView()
     private let hoverLabel = InfoLabel()
+    private let fileLabel = InfoLabel()
     private let sizeLabel = InfoLabel()
     private let zoomLabel = InfoLabel()
     private var popover: NSPopover?
+    private var tips: [HoverTipTracker] = []
+
+    /// The capture's file (auto-saved) — rewritten after edits.
+    private(set) var fileURL: URL?
+    /// Edits not yet written to `fileURL`.
+    private var dirty = false
+    private var everEdited = false
+    private var autosaveWork: DispatchWorkItem?
 
     private static let leftItem = NSToolbarItem.Identifier("winlife.editor.left")
     private static let infoItem = NSToolbarItem.Identifier("winlife.editor.info")
 
     @discardableResult
-    static func show(image: CGImage, scale: CGFloat) -> EditorWindowController {
-        let c = EditorWindowController(image: image, scale: scale)
+    static func show(image: CGImage, scale: CGFloat, fileURL: URL? = nil) -> EditorWindowController {
+        let c = EditorWindowController(image: image, scale: scale, fileURL: fileURL)
         open.append(c)
         NSApp.activate(ignoringOtherApps: true)
         c.window.makeKeyAndOrderFront(nil)
@@ -38,36 +48,38 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
     static func closeAll() { for c in open { c.window.close() } }
 
     /// Builds the editor without showing it (design snapshots, `--snapshot-editor`).
-    static func makeOffscreen(image: CGImage, scale: CGFloat) -> EditorWindowController {
-        let c = EditorWindowController(image: image, scale: scale)
+    static func makeOffscreen(image: CGImage, scale: CGFloat, fileURL: URL? = nil) -> EditorWindowController {
+        let c = EditorWindowController(image: image, scale: scale, fileURL: fileURL)
         c.window.layoutIfNeeded()
         c.zoomToFit()
         return c
     }
 
-
-    private init(image: CGImage, scale: CGFloat) {
+    private init(image: CGImage, scale: CGFloat, fileURL: URL?) {
         self.scale = max(1, scale)
+        self.fileURL = fileURL
         canvas = EditorCanvas(image: image, scale: scale)
-        container = CanvasContainer(canvas: canvas)
         window = EditorWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 640),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         super.init()
-        window.title = L("Screenshot")
+        window.title = fileURL?.lastPathComponent ?? L("Screenshot")
+        window.representedURL = fileURL
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.controller = self
-        window.minSize = CGSize(width: 900, height: 360)
+        window.minSize = CGSize(width: 960, height: 360)
         buildToolbar()
         buildContent()
         sizeWindow()
         canvas.shadows = UserDefaults.standard.object(forKey: StylePopoverController.shadowsKey) as? Bool ?? true
         canvas.arrowStyle = ArrowStyle(rawValue: UserDefaults.standard.string(forKey: StylePopoverController.arrowKey) ?? "") ?? .fat
-        canvas.onChange = { [weak self] in self?.refresh() }
+        canvas.onChange = { [weak self] in self?.documentChanged() }
         canvas.onHover = { [weak self] c in self?.showHover(c) }
         canvas.onTab = { [weak self] in self?.copyHoverColor() }
+        canvas.onCropApplied = { [weak self] in self?.zoomToFit() }
+        canvas.onSelection = { [weak self] in self?.refresh() }
         showHover(nil)
         refresh()
     }
@@ -100,33 +112,43 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
         return item
     }
 
+    private func tip(_ v: NSView, _ title: String, _ shortcut: String? = nil) {
+        tips.append(HoverTipTracker(view: v, title: title, shortcut: shortcut))
+    }
+
     private func leftRow() -> NSView {
-        func action(_ symbol: String, _ tip: String, _ sel: Selector) -> ToolButton {
-            let b = ToolButton()
-            b.configure(symbol: symbol, tip: tip, target: self, action: sel)
+        func action(_ symbol: String, _ title: String, _ shortcut: String?, _ sel: Selector, _ b: ToolButton = ToolButton()) -> ToolButton {
+            b.configure(symbol: symbol, tip: title, target: self, action: sel)
+            tip(b, title, shortcut)
             return b
         }
+        dragButton.fileProvider = { [weak self] in self?.fileForDragging() }
+        dragButton.thumbnail = { [weak self] in
+            guard let self, let img = self.canvas.flattened() else { return nil }
+            return NSImage(cgImage: img, size: CGSize(width: CGFloat(img.width) / self.scale, height: CGFloat(img.height) / self.scale))
+        }
         var views: [NSView] = [
-            action("doc.on.doc", L("Copia (⌘C)"), #selector(copyImage)),
-            action("square.and.arrow.down", L("Salva (⌘S)"), #selector(save)),
+            action("doc.on.doc", L("Copia"), "⌘C", #selector(copyImage)),
+            action("square.and.arrow.down", L("Salva"), "⌘S", #selector(save)),
             ToolbarSeparator(),
-            action("pin", L("Fissa sullo schermo (⌘P)"), #selector(pin)),
+            action("pin", L("Fissa sullo schermo"), "⌘P", #selector(pin)),
+            action("hand.draw", L("Trascina l'immagine in un'altra app"), nil, #selector(noop), dragButton),
+            action("eye.slash", L("Nascondi dati personali"), nil, #selector(redactPersonalInfo)),
             ToolbarSeparator(),
         ]
-        let keys: [EditorTool: String] = [.select: "V", .text: "T", .measure: "M", .rectangle: "R", .spotlight: "S",
-                                          .freehand: "F", .arrow: "A", .erase: "E", .blur: "B", .highlighter: "H",
-                                          .pixelate: "P", .marker: "N", .ellipse: "O", .line: "L", .crop: "C", .eyedropper: "I"]
         for t in EditorTool.allCases {
             let b = ToolButton()
-            b.configure(symbol: t.symbol, tip: "\(t.title) (\(keys[t] ?? ""))", target: self, action: #selector(toolTapped(_:)))
+            b.configure(symbol: t.symbol, tip: t.title, target: self, action: #selector(toolTapped(_:)))
             b.tag = EditorTool.allCases.firstIndex(of: t) ?? 0
+            tip(b, t.title, EditorCanvas.toolKeys[t].map { String($0).uppercased() })
             toolButtons[t] = b
             views.append(b)
         }
         backdropButton.configure(symbol: "photo.artframe", tip: L("Sfondo e margine"), target: self, action: #selector(toggleBackdrop))
+        tip(backdropButton, L("Sfondo e margine"))
         styleButton.target = self
         styleButton.action = #selector(showStyle(_:))
-        styleButton.toolTip = L("Colore e spessore")
+        tip(styleButton, L("Colore, spessore e stile"))
         views += [ToolbarSeparator(), backdropButton, styleButton]
         let row = NSStackView(views: views)
         row.orientation = .horizontal
@@ -136,11 +158,20 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
 
     private func infoRow() -> NSView {
         hoverLabel.set(top: "#000000", bottom: L("Tab per copiare"))
+        fileLabel.set(top: "", bottom: "")
         sizeLabel.set(top: "", bottom: L("Dimensioni"))
         zoomLabel.set(top: "", bottom: L("Zoom"))
+        fileLabel.lineBreakMode = .byTruncatingMiddle
+        fileLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 170).isActive = true
         let hover = NSStackView(views: [hoverSwatch, hoverLabel])
         hover.spacing = 6
-        let row = NSStackView(views: [hover, ToolbarSeparator(), sizeLabel, ToolbarSeparator(), zoomLabel])
+        tip(hover, L("Colore sotto il cursore"), L("Tab per copiare"))
+        tip(fileLabel, L("File salvato: clic per mostrarlo nel Finder"))
+        tip(sizeLabel, L("Dimensioni dell'immagine"))
+        tip(zoomLabel, L("Zoom: clic per alternare adatta / 100 %"), "⌘0 · ⌘1")
+        fileLabel.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(revealFile)))
+        zoomLabel.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(toggleZoom)))
+        let row = NSStackView(views: [hover, ToolbarSeparator(), fileLabel, ToolbarSeparator(), sizeLabel, ToolbarSeparator(), zoomLabel])
         row.orientation = .horizontal
         row.spacing = 10
         return row
@@ -149,7 +180,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
     // MARK: Content
 
     private func buildContent() {
-        scrollView.documentView = container
+        scrollView.documentView = canvas
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
@@ -157,7 +188,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
         scrollView.minMagnification = 0.05
         scrollView.maxMagnification = 32
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = CanvasContainer.background
+        scrollView.backgroundColor = EditorCanvas.background
         scrollView.automaticallyAdjustsContentInsets = true
         scrollView.onZoom = { [weak self] in self?.refresh() }
         window.contentView = scrollView
@@ -167,25 +198,25 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
     private func sizeWindow() {
         let screen = Displays.screenUnderCursor ?? NSScreen.main
         guard let vf = screen?.visibleFrame else { window.center(); return }
-        let doc = container.frame.size
-        let w = min(max(doc.width, 900), vf.width * 0.85)
-        let h = min(max(doc.height + 40, 420), vf.height * 0.85)
+        let img = CGSize(width: canvas.imageRect.width / scale, height: canvas.imageRect.height / scale)
+        let w = min(max(img.width + 160, 960), vf.width * 0.85)
+        let h = min(max(img.height + 200, 480), vf.height * 0.85)
         window.setFrame(CGRect(x: vf.midX - w / 2, y: vf.midY - h / 2, width: w, height: h), display: false)
     }
 
     private func refresh() {
         for (t, b) in toolButtons { b.isActive = t == canvas.tool }
         backdropButton.isActive = canvas.doc.backdrop
-        container.backdrop = canvas.doc.backdrop
-        styleButton.color = canvas.color
-        let px = canvas.renderer.imageSize
-        let pt = CGSize(width: px.width / scale, height: px.height / scale)
-        if let c = canvas.doc.crop {
-            sizeLabel.set(top: "\(Int(c.width / scale))×\(Int(c.height / scale)) pt", bottom: L("Ritaglio"))
-        } else {
-            sizeLabel.set(top: "\(Int(pt.width))×\(Int(pt.height)) pt", bottom: L("Dimensioni"))
-        }
+        styleButton.color = canvas.selected?.color ?? canvas.color
+        let r = canvas.contentRect
+        sizeLabel.set(top: "\(Int((r.width / scale).rounded()))×\(Int((r.height / scale).rounded())) pt",
+                      bottom: canvas.doc.crop != nil ? L("Ritagliata") : L("Dimensioni"))
         zoomLabel.set(top: "\(Int((scrollView.magnification * 100).rounded()))%", bottom: L("Zoom"))
+        if let u = fileURL {
+            fileLabel.set(top: u.lastPathComponent, bottom: dirty ? L("Salvataggio…") : L("Salvato"))
+        } else {
+            fileLabel.set(top: L("Non salvato"), bottom: L("⌘S per salvare"))
+        }
     }
 
     private func showHover(_ c: ColorValue?) {
@@ -202,7 +233,39 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
         HUD.shared.success(L("Copiato: %@", hex), urls: [])
     }
 
+    // MARK: Autosave
+
+    private func documentChanged() {
+        dirty = true
+        everEdited = true
+        refresh()
+        guard AutoSave.shouldAutoWrite(fileURL: fileURL, dirty: dirty, enabled: ShotPrefs.autoSave) else { return }
+        autosaveWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.writeBack() }
+        autosaveWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+    }
+
+    /// Rewrites the capture's file with the current edits.
+    @discardableResult
+    private func writeBack() -> Bool {
+        autosaveWork?.cancel()
+        autosaveWork = nil
+        guard let u = fileURL, dirty, let img = canvas.flattened() else { return false }
+        do {
+            try ShotOutput.write(img, scale: scale, to: u)
+            dirty = false
+            refresh()
+            return true
+        } catch {
+            HUD.shared.failure(L("Impossibile salvare lo screenshot: %@", error.localizedDescription))
+            return false
+        }
+    }
+
     // MARK: Actions
+
+    @objc private func noop() {}
 
     @objc private func toolTapped(_ sender: NSButton) {
         guard EditorTool.allCases.indices.contains(sender.tag) else { return }
@@ -218,9 +281,18 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
 
     @objc private func showStyle(_ sender: NSButton) {
         if let p = popover, p.isShown { p.close(); return }
-        let vc = StylePopoverController(style: .init(color: canvas.color, width: canvas.strokeWidth, shadows: canvas.shadows,
-                                                     arrowStyle: canvas.arrowStyle)) { [weak self] st in
+        let sel = canvas.selected
+        let start = StylePopoverController.Style(
+            color: sel?.color ?? canvas.color,
+            width: sel.map { $0.width / scale } ?? canvas.strokeWidth,
+            shadows: sel?.shadow ?? canvas.shadows,
+            arrowStyle: sel?.arrowStyle ?? canvas.arrowStyle)
+        let vc = StylePopoverController(style: start) { [weak self] st in
             guard let self else { return }
+            // With a selection the popover edits it; the choice also becomes the style for new annotations.
+            if self.canvas.selected != nil {
+                self.canvas.applyStyleToSelection(color: st.color, width: st.width, shadows: st.shadows, arrowStyle: st.arrowStyle)
+            }
             self.canvas.color = st.color
             self.canvas.strokeWidth = st.width
             self.canvas.shadows = st.shadows
@@ -238,6 +310,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
 
     @objc func undo() { canvas.undo() }
     @objc func redo() { canvas.redo() }
+    @objc func duplicate() { canvas.duplicateSelection() }
 
     @objc func copyImage() {
         guard let img = canvas.flattened() else { return }
@@ -246,23 +319,37 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
     }
 
     @objc func save() {
-        guard let img = canvas.flattened(), let url = ShotOutput.saveToFolder(img, scale: scale) else { return }
+        switch AutoSave.manualSave(fileURL: fileURL, dirty: dirty) {
+        case .alreadySaved(let u):
+            HUD.shared.success(L("Già salvato: %@", u.lastPathComponent), urls: [u])
+        case .overwrite(let u):
+            if writeBack() { HUD.shared.success(L("Salvato: %@", u.lastPathComponent), urls: [u]) }
+        case .createNew:
+            guard let img = canvas.flattened(), let url = ShotOutput.saveToFolder(img, scale: scale) else { return }
+            setFile(url)
+            HUD.shared.success(L("Salvato in %@", url.deletingLastPathComponent().lastPathComponent), urls: [url])
+        }
+    }
+
+    private func setFile(_ url: URL) {
+        fileURL = url
+        dirty = false
         window.representedURL = url
         window.title = url.lastPathComponent
-        HUD.shared.success(L("Salvato in %@", url.deletingLastPathComponent().lastPathComponent), urls: [url])
+        refresh()
     }
 
     @objc func saveAs() {
         guard let img = canvas.flattened() else { return }
         let p = NSSavePanel()
         p.allowedContentTypes = [.png]
-        p.nameFieldStringValue = ShotGeometry.fileName(for: Date())
+        p.nameFieldStringValue = fileURL?.lastPathComponent ?? ShotGeometry.fileName(for: Date())
         p.directoryURL = ShotPrefs.folder
         p.beginSheetModal(for: window) { [weak self] resp in
             guard resp == .OK, let url = p.url, let self else { return }
             do {
                 try ShotOutput.write(img, scale: self.scale, to: url)
-                self.window.title = url.lastPathComponent
+                self.setFile(url)
                 HUD.shared.success(L("Salvato"), urls: [url])
             } catch {
                 HUD.shared.failure(L("Impossibile salvare lo screenshot: %@", error.localizedDescription))
@@ -275,23 +362,91 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
         PinWindow.show(image: img, scale: scale, near: window.frame)
     }
 
+    @objc private func revealFile() {
+        if let u = fileURL { NSWorkspace.shared.activateFileViewerSelecting([u]) }
+    }
+
+    /// File to drag out: the up-to-date capture file, or a temporary PNG.
+    private func fileForDragging() -> URL? {
+        if fileURL != nil, dirty { writeBack() }
+        if let u = fileURL, !dirty { return u }
+        guard let img = canvas.flattened() else { return nil }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("WinLife Screenshots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent(ShotGeometry.fileName(for: Date()))
+        do { try ShotOutput.write(img, scale: scale, to: url) } catch { return nil }
+        return url
+    }
+
+    /// Covers e-mail addresses, phone / card numbers, IBANs and IP addresses with pixelation (one undo step).
+    @objc private func redactPersonalInfo() {
+        let base = canvas.renderer.base
+        HUD.shared.working(L("Cerco dati personali…"))
+        Task { [weak self] in
+            do {
+                let boxes = try await OCR.personalInfoBoxes(base)
+                guard let self else { return }
+                guard !boxes.isEmpty else { HUD.shared.success(L("Nessun dato personale trovato"), urls: []); return }
+                self.canvas.mutateDocument { doc in
+                    doc.change { s in
+                        for r in boxes {
+                            s.annotations.append(Annotation(kind: .pixelate, points: [CGPoint(x: r.minX, y: r.minY),
+                                                                                      CGPoint(x: r.maxX, y: r.maxY)]))
+                        }
+                    }
+                }
+                HUD.shared.success(L("Nascosti %d elementi", boxes.count), urls: [])
+            } catch {
+                HUD.shared.failure(error.localizedDescription)
+            }
+        }
+    }
+
     // MARK: Zoom
 
+    /// Fits the image (or the crop) in the window, at most 100 %, and centers it.
     func zoomToFit() {
-        let clip = scrollView.contentView.bounds.size
-        let insets = scrollView.contentView.contentInsets
-        let doc = container.frame.size
-        guard doc.width > 0, doc.height > 0, clip.width > 0 else { return }
+        let clip = scrollView.contentView
+        let insets = clip.contentInsets
+        let target = canvas.contentRect
         let mag = scrollView.magnification
-        let availW = clip.width * mag - insets.left - insets.right
-        let availH = clip.height * mag - insets.top - insets.bottom
-        let m = min(1, min(availW / doc.width, availH / doc.height))
+        let availW = clip.bounds.width * mag - insets.left - insets.right - 80
+        let availH = clip.bounds.height * mag - insets.top - insets.bottom - 80
+        let sizePt = CGSize(width: target.width / scale, height: target.height / scale)
+        guard sizePt.width > 0, sizePt.height > 0, availW > 0, availH > 0 else { return }
+        let m = min(1, min(availW / sizePt.width, availH / sizePt.height))
         scrollView.magnification = max(scrollView.minMagnification, m)
+        center(on: CGPoint(x: target.midX, y: target.midY))
         refresh()
     }
 
+    /// 100 %: one image pixel per device pixel on the capture's display.
+    func zoomToActualSize() {
+        let v = canvas.visibleRect
+        scrollView.magnification = 1
+        center(on: canvas.contentRect.contains(CGPoint(x: v.midX, y: v.midY)) ? CGPoint(x: v.midX, y: v.midY)
+                                                                              : CGPoint(x: canvas.contentRect.midX, y: canvas.contentRect.midY))
+        refresh()
+    }
+
+    @objc private func toggleZoom() {
+        if abs(scrollView.magnification - 1) < 0.01 { zoomToFit() } else { zoomToActualSize() }
+    }
+
+    /// Scrolls so `p` (canvas pixels) is in the middle of the visible area.
+    private func center(on p: CGPoint) {
+        let clip = scrollView.contentView
+        let inClip = canvas.convert(p, to: clip)
+        let insets = clip.contentInsets
+        let mag = scrollView.magnification
+        let visibleH = clip.bounds.height - (insets.top + insets.bottom) / mag
+        let origin = CGPoint(x: inClip.x - clip.bounds.width / 2, y: inClip.y - visibleH / 2 - insets.top / mag)
+        clip.scroll(to: clip.constrainBoundsRect(CGRect(origin: origin, size: clip.bounds.size)).origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+
     func zoom(by factor: CGFloat) {
-        let v = container.visibleRect
+        let v = canvas.visibleRect
         scrollView.setMagnification(scrollView.magnification * factor, centeredAt: CGPoint(x: v.midX, y: v.midY))
         refresh()
     }
@@ -301,6 +456,9 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
     func windowWillClose(_ notification: Notification) {
         canvas.endTextEditing()
         popover?.close()
+        HoverTip.shared.hide()
+        if ShotPrefs.autoSave { writeBack() }
+        if everEdited, ShotPrefs.autoCopy, let img = canvas.flattened() { ShotOutput.copy(img, scale: scale) }
         Self.open.removeAll { $0 === self }
     }
 
@@ -329,76 +487,23 @@ final class EditorWindow: NSWindow {
         case "c": c.copyImage()
         case "s": shift ? c.saveAs() : c.save()
         case "z": shift ? c.redo() : c.undo()
+        case "d": c.duplicate()
         case "p": c.pin()
         case "w": close()
         case "+", "=": c.zoom(by: 1.25)
         case "-": c.zoom(by: 0.8)
         case "0": c.zoomToFit()
+        case "1": c.zoomToActualSize()
         default: return super.performKeyEquivalent(with: event)
         }
         return true
     }
 }
 
-// MARK: - Canvas container: margin, shadow, faint checkerboard, backdrop preview
-
-final class CanvasContainer: NSView {
-    let canvas: EditorCanvas
-    private let margin: CGFloat
-    var backdrop = false { didSet { if backdrop != oldValue { needsDisplay = true } } }
-
-    /// Light neutral (dark gray in Dark Mode) behind the screenshot.
-    static let background = NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.13, alpha: 1) : NSColor(white: 0.95, alpha: 1)
-    }
-    private static let checker = NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.025) : NSColor(white: 0, alpha: 0.025)
-    }
-
-    init(canvas: EditorCanvas) {
-        self.canvas = canvas
-        let size = canvas.frame.size
-        let pad = AnnotationRenderer.backdropPadding(for: canvas.renderer.imageSize) / canvas.imageScale
-        margin = max(48, pad + 28, max(size.width, size.height) * 0.05).rounded()
-        super.init(frame: CGRect(x: 0, y: 0, width: size.width + 2 * margin, height: size.height + 2 * margin))
-        canvas.setFrameOrigin(CGPoint(x: margin, y: margin))
-        addSubview(canvas)
-    }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        Self.background.setFill()
-        dirtyRect.fill()
-        // Faint checkerboard.
-        let cell: CGFloat = 12
-        Self.checker.setFill()
-        let x0 = Int(dirtyRect.minX / cell), x1 = Int(dirtyRect.maxX / cell) + 1
-        let y0 = Int(dirtyRect.minY / cell), y1 = Int(dirtyRect.maxY / cell) + 1
-        for y in y0..<y1 { for x in x0..<x1 where (x + y) % 2 == 0 {
-            CGRect(x: CGFloat(x) * cell, y: CGFloat(y) * cell, width: cell, height: cell).fill()
-        } }
-        let r = canvas.frame
-        if backdrop {
-            let pad = AnnotationRenderer.backdropPadding(for: canvas.renderer.imageSize) / canvas.imageScale
-            AnnotationRenderer.drawBackdropGradient(in: r.insetBy(dx: -pad, dy: -pad), ctx: ctx)
-        }
-        // Soft drop shadow under the screenshot.
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: 3), blur: 18, color: NSColor.black.withAlphaComponent(0.28).cgColor)
-        NSColor.white.setFill()
-        ctx.fill(r)
-        ctx.restoreGState()
-    }
-}
-
 // MARK: - Title bar controls
 
 /// Small monochrome icon button; the active tool gets a subtle rounded highlight.
-final class ToolButton: NSButton {
+class ToolButton: NSButton {
     var isActive = false { didSet { if isActive != oldValue { needsDisplay = true } } }
 
     func configure(symbol: String, tip: String, target: AnyObject, action: Selector) {

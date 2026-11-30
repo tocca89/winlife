@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 enum ShotOutput {
     /// PNG data; the DPI tag (72 × scale) makes Retina captures open at their point size in Preview.
     static func png(_ image: CGImage, scale: CGFloat) -> Data? {
+        let (image, scale) = prepared(image, scale: scale)
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
         let dpi = 72 * max(1, scale)
@@ -14,7 +15,24 @@ enum ShotOutput {
         return data as Data
     }
 
+    /// Applies the "save Retina captures at 1x" preference.
+    static func prepared(_ image: CGImage, scale: CGFloat) -> (CGImage, CGFloat) {
+        guard ShotPrefs.downscaleRetina, scale > 1.01, let small = resized(image, by: 1 / scale) else { return (image, scale) }
+        return (small, 1)
+    }
+
+    static func resized(_ image: CGImage, by k: CGFloat) -> CGImage? {
+        let w = max(1, Int((CGFloat(image.width) * k).rounded())), h = max(1, Int((CGFloat(image.height) * k).rounded()))
+        guard let cs = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage()
+    }
+
     static func copy(_ image: CGImage, scale: CGFloat) {
+        let (image, scale) = prepared(image, scale: scale)
         guard let data = png(image, scale: scale) else { return }
         let pb = NSPasteboard.general
         pb.clearContents()

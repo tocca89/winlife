@@ -30,7 +30,7 @@ nonisolated enum EditorTool: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .select: L("Seleziona")
+        case .select: L("Ritaglia/Seleziona")
         case .spotlight: L("Riflettore")
         case .erase: L("Cancella area")
         case .arrow: L("Freccia")

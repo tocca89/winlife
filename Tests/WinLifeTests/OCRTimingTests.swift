@@ -62,3 +62,15 @@ El reconocimiento de texto funciona también en español.
     let img = try #require(CIContext().createCGImage(qr.composited(over: canvas), from: canvas.extent))
     #expect(try OCR.recognizeAll(img) == .barcode(payload))
 }
+
+@Test func personalInfoBoxesFoundInImage() throws {
+    let img = try #require(syntheticTextImage("Contatto: mario.rossi@example.com\nNessun dato qui\nTelefono +39 333 123 4567"))
+    let boxes = try OCR.personalInfoBoxesSync(img)
+    #expect(boxes.count == 2)
+    // Top-left origin: the e-mail (first line) is above the phone number (third line).
+    if boxes.count == 2 {
+        let sorted = boxes.sorted { $0.minY < $1.minY }
+        #expect(sorted[0].maxY < sorted[1].minY)
+        #expect(sorted.allSatisfy { $0.minX > 100 })          // the label before each value stays visible
+    }
+}

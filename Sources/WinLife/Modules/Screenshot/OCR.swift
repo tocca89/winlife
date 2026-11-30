@@ -33,6 +33,33 @@ nonisolated enum OCR {
         return s.isEmpty ? .nothing : .text(s)
     }
 
+    /// Pixel rects (top-left origin) of personal data found in the image: e-mails, phone and card numbers,
+    /// IBANs, IP addresses. Runs on GCD (Vision's `perform` blocks).
+    static func personalInfoBoxes(_ image: CGImage) async throws -> [CGRect] {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<[CGRect], Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do { cont.resume(returning: try personalInfoBoxesSync(image)) } catch { cont.resume(throwing: error) }
+            }
+        }
+    }
+
+    static func personalInfoBoxesSync(_ image: CGImage) throws -> [CGRect] {
+        let req = textRequest()
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([req])
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        var out: [CGRect] = []
+        for o in req.results ?? [] {
+            guard let c = o.topCandidates(1).first else { continue }
+            for r in PersonalInfo.matches(in: c.string) {
+                guard let box = try? c.boundingBox(for: r)?.boundingBox else { continue }
+                // Normalized, y-up → pixels, y-down, with a little padding.
+                let rect = CGRect(x: box.minX * w, y: (1 - box.maxY) * h, width: box.width * w, height: box.height * h)
+                out.append(rect.insetBy(dx: -rect.height * 0.15, dy: -rect.height * 0.15).integral)
+            }
+        }
+        return out
+    }
+
     /// Text only (tests and timing).
     static func recognizeSync(_ image: CGImage) throws -> String {
         let req = textRequest()

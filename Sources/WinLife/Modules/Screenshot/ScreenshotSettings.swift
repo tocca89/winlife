@@ -22,6 +22,9 @@ enum ShotPrefs {
     static let shadowKey = "screenshot.windowShadow"
     static let soundKey = "screenshot.sound"
     static let fromTopKey = "screenshot.scrollFromTop"
+    static let autoSaveKey = "screenshot.autoSave"
+    static let autoCopyKey = "screenshot.autoCopy"
+    static let downscaleKey = "screenshot.downscaleRetina"
 
     static var defaultFolder: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/WinLife Screenshots", isDirectory: true)
@@ -39,6 +42,12 @@ enum ShotPrefs {
     static var includeShadow: Bool { UserDefaults.standard.object(forKey: shadowKey) as? Bool ?? true }
     static var playSound: Bool { UserDefaults.standard.object(forKey: soundKey) as? Bool ?? true }
     static var scrollFromTop: Bool { UserDefaults.standard.object(forKey: fromTopKey) as? Bool ?? true }
+    /// Every capture is written to the folder right away, and edits update the same file.
+    static var autoSave: Bool { UserDefaults.standard.object(forKey: autoSaveKey) as? Bool ?? true }
+    /// Every capture (and the edited image, when the editor closes) goes to the clipboard too.
+    static var autoCopy: Bool { UserDefaults.standard.object(forKey: autoCopyKey) as? Bool ?? true }
+    /// Save / copy Retina captures at 1x (half the pixels).
+    static var downscaleRetina: Bool { UserDefaults.standard.object(forKey: downscaleKey) as? Bool ?? false }
 }
 
 /// Capture actions, with Shottr's default shortcuts.
@@ -152,6 +161,9 @@ struct ScreenshotSettingsView: View {
     @AppStorage(ShotPrefs.shadowKey) private var shadow = true
     @AppStorage(ShotPrefs.soundKey) private var sound = true
     @AppStorage(ShotPrefs.fromTopKey) private var fromTop = true
+    @AppStorage(ShotPrefs.autoSaveKey) private var autoSave = true
+    @AppStorage(ShotPrefs.autoCopyKey) private var autoCopy = true
+    @AppStorage(ShotPrefs.downscaleKey) private var downscale = false
     var status = ShotStatus.shared
     /// Applies a shortcut change (stores it and re-registers the hot keys).
     var setCombo: (ShotAction, KeyCombo?) -> Void
@@ -199,6 +211,13 @@ struct ScreenshotSettingsView: View {
                     Button(L("Predefinita")) { folder = "" }
                 }
             }
+            Toggle(L("Salva automaticamente ogni screenshot"), isOn: $autoSave)
+            if autoSave {
+                Text(L("Ogni cattura viene salvata subito nella cartella; le modifiche nell'editor aggiornano lo stesso file."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Toggle(L("Copia anche negli appunti"), isOn: $autoCopy)
+            Toggle(L("Salva le catture Retina a 1x"), isOn: $downscale)
             Toggle(L("Includi l'ombra nelle catture di finestre"), isOn: $shadow)
             Toggle(L("Suono di scatto"), isOn: $sound)
         }

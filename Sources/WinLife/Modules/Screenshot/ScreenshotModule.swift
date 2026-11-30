@@ -231,19 +231,21 @@ final class ScreenshotModule: WinLifeModule {
     }
 
     /// Applies the "after capture" preference.
+    /// Auto-save / auto-copy, then the "after capture" preference.
     private func deliver(_ image: CGImage, scale: CGFloat) {
         ShotOutput.playShutter()
-        switch ShotPrefs.afterCapture {
+        let after = ShotPrefs.afterCapture
+        let url = ShotPrefs.autoSave || after == .saveOnly ? ShotOutput.saveToFolder(image, scale: scale) : nil
+        if ShotPrefs.autoCopy || after == .copyOnly { ShotOutput.copy(image, scale: scale) }
+        switch after {
         case .openEditor:
             previousApp = nil
-            EditorWindowController.show(image: image, scale: scale)
-        case .copyOnly:
-            ShotOutput.copy(image, scale: scale)
-            HUD.shared.success(L("Screenshot copiato"), urls: [])
-            restoreFocus()
-        case .saveOnly:
-            if let url = ShotOutput.saveToFolder(image, scale: scale) {
+            EditorWindowController.show(image: image, scale: scale, fileURL: url)
+        case .copyOnly, .saveOnly:
+            if let url {
                 HUD.shared.success(L("Salvato in %@", url.deletingLastPathComponent().lastPathComponent), urls: [url])
+            } else {
+                HUD.shared.success(L("Screenshot copiato"), urls: [])
             }
             restoreFocus()
         }

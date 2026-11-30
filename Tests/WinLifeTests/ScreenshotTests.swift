@@ -344,3 +344,94 @@ private func syntheticPage(width: Int, height: Int) -> GrayBitmap {
     #expect(box == CGRect(x: 2, y: 1, width: 5, height: 5))
     #expect(ShotGeometry.opaqueBounds(width: 4, height: 4) { _, _ in 0 } == nil)
 }
+
+// MARK: Phase 5
+
+@Test func cropAppliesToExportAndUndoRestores() throws {
+    let base = try #require(syntheticTextImage("crop", width: 400))
+    let r = AnnotationRenderer(base: base)
+    var doc = AnnotationDocument()
+    let crop = CGRect(x: 20, y: 10, width: 150, height: 30)
+    doc.setCrop(crop)
+    #expect(CanvasGeometry.exportRect(imageSize: r.imageSize, crop: doc.crop, annotations: []) == crop)
+    let cropped = try #require(r.flatten(doc))
+    #expect(cropped.width == 150 && cropped.height == 30)
+    doc.undo()
+    #expect(doc.crop == nil)
+    let full = try #require(r.flatten(doc))
+    #expect(full.width == base.width && full.height == base.height)
+    // A crop larger than the image is limited to it.
+    #expect(CanvasGeometry.exportRect(imageSize: CGSize(width: 100, height: 50), crop: CGRect(x: 50, y: 0, width: 200, height: 200),
+                                      annotations: []) == CGRect(x: 50, y: 0, width: 50, height: 50))
+}
+
+@Test func canvasGrowsForAnnotationsOutsideTheImage() throws {
+    let size = CGSize(width: 1000, height: 600)
+    let world = CanvasGeometry.world(imageSize: size, scale: 2)
+    #expect(world == CGRect(x: -480, y: -480, width: 1960, height: 1560))   // max(240×2, 0.4×1000) = 480
+    var arrow = Annotation(kind: .arrow, points: [CGPoint(x: 900, y: 500), CGPoint(x: 1200, y: 800)], width: 8)
+    arrow.shadow = false
+    let r = CanvasGeometry.exportRect(imageSize: size, crop: nil, annotations: [arrow], world: world)
+    #expect(r.minX == 0 && r.minY == 0)                     // the image stays at its position
+    #expect(r.maxX > 1200 && r.maxY > 800)                  // the arrow head fits
+    #expect(r.maxX <= world.maxX && r.maxY <= world.maxY)
+    // Image edits (pixelate, highlighter…) never grow the canvas; annotations inside don't either.
+    let pix = Annotation(kind: .pixelate, points: [CGPoint(x: 900, y: 500), CGPoint(x: 1300, y: 900)])
+    let inside = Annotation(kind: .rectangle, points: [CGPoint(x: 100, y: 100), CGPoint(x: 200, y: 200)])
+    #expect(CanvasGeometry.exportRect(imageSize: size, crop: nil, annotations: [pix, inside]) == CGRect(origin: .zero, size: size))
+    // The export really is larger, with transparent margins.
+    let base = try #require(syntheticTextImage("grow", width: 300))
+    var doc = AnnotationDocument()
+    doc.add(Annotation(kind: .line, points: [CGPoint(x: 10, y: 10), CGPoint(x: 400, y: 10)], width: 4))
+    let out = try #require(AnnotationRenderer(base: base).flatten(doc))
+    #expect(out.width > base.width)
+}
+
+@Test func resizeHandles() {
+    let rect = Annotation(kind: .rectangle, points: [CGPoint(x: 10, y: 10), CGPoint(x: 110, y: 60)])
+    #expect(Handles.handles(for: rect).count == 4)
+    #expect(Handles.hit(CGPoint(x: 111, y: 61), on: rect, radius: 3) == .corner(2))
+    let bigger = Handles.apply(.corner(2), to: rect, at: CGPoint(x: 210, y: 160))
+    #expect(bigger.bounds == CGRect(x: 10, y: 10, width: 200, height: 150))
+    let flipped = Handles.apply(.corner(0), to: rect, at: CGPoint(x: 200, y: 100))   // dragging past the opposite corner
+    #expect(flipped.bounds == CGRect(x: 110, y: 60, width: 90, height: 40))
+    let arrow = Annotation(kind: .arrow, points: [.zero, CGPoint(x: 50, y: 50)])
+    #expect(Handles.apply(.endpoint(1), to: arrow, at: CGPoint(x: 80, y: 10)).points == [.zero, CGPoint(x: 80, y: 10)])
+    #expect(Handles.handles(for: Annotation(kind: .marker, points: [.zero], size: 10)).isEmpty)
+}
+
+@Test func autoSavePolicy() throws {
+    let u = URL(fileURLWithPath: "/tmp/x.png")
+    #expect(AutoSave.manualSave(fileURL: nil, dirty: true) == .createNew)
+    #expect(AutoSave.manualSave(fileURL: u, dirty: false) == .alreadySaved(u))
+    #expect(AutoSave.manualSave(fileURL: u, dirty: true) == .overwrite(u))
+    #expect(AutoSave.shouldAutoWrite(fileURL: u, dirty: true, enabled: true))
+    #expect(!AutoSave.shouldAutoWrite(fileURL: u, dirty: true, enabled: false))
+    #expect(!AutoSave.shouldAutoWrite(fileURL: nil, dirty: true, enabled: true))
+    #expect(!AutoSave.shouldAutoWrite(fileURL: u, dirty: false, enabled: true))
+
+    // Overwrite keeps the same file (and name) with the new content.
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("winlife-autosave-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let name = ShotGeometry.fileName(for: Date())
+    let url = ShotGeometry.uniqueURL(in: dir, name: name) { FileManager.default.fileExists(atPath: $0.path) }
+    #expect(url.lastPathComponent == name)
+    let a = try #require(syntheticTextImage("a", width: 100)), b = try #require(syntheticTextImage("b", width: 300))
+    try ShotOutput.write(a, scale: 2, to: url)
+    try ShotOutput.write(b, scale: 2, to: url)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == [name])
+    let back = try #require(ScreenshotModule.loadImage(url))
+    #expect(back.0.width == 300)
+    #expect(back.1 == 2)                                     // 144-dpi metadata kept
+}
+
+@Test func personalInfoDetection() {
+    func found(_ s: String) -> [String] { PersonalInfo.matches(in: s).map { String(s[$0]) } }
+    #expect(found("Scrivi a mario.rossi@example.com per info") == ["mario.rossi@example.com"])
+    #expect(found("Tel. +39 333 123 4567 dopo le 18") == ["+39 333 123 4567"])
+    #expect(found("IBAN IT60X0542811101000000123456") == ["IT60X0542811101000000123456"])
+    #expect(found("Carta 4111 1111 1111 1111 scade") == ["4111 1111 1111 1111"])
+    #expect(found("server 192.168.1.20 attivo") == ["192.168.1.20"])
+    #expect(found("Riunione il 30/11/2026 alle 14:30, prezzo 1.299,00 €").isEmpty)
+}
