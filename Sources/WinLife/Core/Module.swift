@@ -50,6 +50,7 @@ final class ModuleRegistry {
         AltTabModule(),
         DockPreviewModule(),
         ScreenshotModule(),
+        CaffeinateModule(),
     ]
 
     /// Modules currently running.
