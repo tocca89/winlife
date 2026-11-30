@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 /// Menu bar shell: owns the status item and starts the modules. Feature logic lives in Modules/.
@@ -24,6 +25,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AXSetup.configure()
         ModuleRegistry.shared.startEnabled()
 
+        // WinLife --edit <png> [zoom]: opens the screenshot editor on a file at a given zoom (testing the live view)
+        if let i = CommandLine.arguments.firstIndex(of: "--edit"), i + 1 < CommandLine.arguments.count,
+           let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: CommandLine.arguments[i + 1]) as CFURL, nil),
+           let img = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+            let dpi = props?[kCGImagePropertyDPIWidth] as? Double ?? 72
+            let c = EditorWindowController.show(image: img, scale: CGFloat(max(1, (dpi / 72).rounded())))
+            if CommandLine.arguments.contains("--primary"), let screen = NSScreen.screens.first {
+                // Move it to the primary display (the MacBook's Retina screen) to test 2x rendering.
+                let f = c.window.frame, v = screen.visibleFrame
+                c.window.setFrameOrigin(NSPoint(x: v.midX - f.width / 2, y: v.midY - f.height / 2))
+            }
+            if i + 2 < CommandLine.arguments.count, let z = Double(CommandLine.arguments[i + 2]) { c.setZoom(z) }
+        }
         // WinLife --open-settings <module id|general>: opens that Settings page at launch (testing, screenshots)
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--open-settings"), i + 1 < args.count {

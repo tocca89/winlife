@@ -191,6 +191,14 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
         scrollView.backgroundColor = EditorCanvas.background
         scrollView.automaticallyAdjustsContentInsets = true
         scrollView.onZoom = { [weak self] in self?.refresh() }
+        // After a trackpad pinch AppKit keeps showing the bitmap drawn at the old zoom, just scaled: text turns
+        // ragged. Redraw the canvas at the new zoom when the gesture ends (refresh() marks it dirty).
+        NotificationCenter.default.addMainObserver(forName: NSScrollView.didEndLiveMagnifyNotification, object: scrollView) { [weak self] _ in
+            self?.refresh()
+        }
+        // While the pinch is in progress, scale that bitmap with mipmaps instead of plain bilinear sampling.
+        canvas.wantsLayer = true
+        canvas.layer?.minificationFilter = .trilinear
         window.contentView = scrollView
     }
 
@@ -205,6 +213,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
     }
 
     private func refresh() {
+        canvas.needsDisplay = true // redraw at the current zoom (see didEndLiveMagnify above)
         for (t, b) in toolButtons { b.isActive = t == canvas.tool }
         backdropButton.isActive = canvas.doc.backdrop
         styleButton.color = canvas.selected?.color ?? canvas.color
@@ -421,6 +430,12 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
     }
 
     /// 100 %: one image pixel per device pixel on the capture's display.
+    /// Sets the zoom directly (testing: `WinLife --edit <png> <zoom>`).
+    func setZoom(_ m: CGFloat) {
+        // Same path as ⌘+ / ⌘- (so the test exercises what the user does).
+        zoom(by: m / max(0.01, scrollView.magnification))
+    }
+
     func zoomToActualSize() {
         let v = canvas.visibleRect
         scrollView.magnification = 1
