@@ -63,6 +63,13 @@ nonisolated private let translations: [String: [String]] = [
     "Sfondo scrivania": ["Wallpaper", "Fondo de escritorio", "Fond d'écran", "Schreibtischhintergrund", "Papel de parede"],
     "Trasparente": ["Transparent", "Transparente", "Transparent", "Transparent", "Transparente"],
     "Velocità scorrimento": ["Scrolling speed", "Velocidad de desplazamiento", "Vitesse de défilement", "Scrollgeschwindigkeit", "Velocidade da rolagem"],
+    // Settings tab labels
+    "Monitor": ["Monitor", "Monitor", "Moniteur", "Monitor", "Monitor"],
+    "Appunti": ["Clipboard", "Portapapeles", "Presse-papiers", "Zwischenablage", "Transferência"],
+    "Colori": ["Colors", "Colores", "Couleurs", "Farben", "Cores"],
+    "Dock": ["Dock", "Dock", "Dock", "Dock", "Dock"],
+    "Catture": ["Captures", "Capturas", "Captures", "Aufnahmen", "Capturas"],
+    "Sveglio": ["Awake", "Activo", "Éveillé", "Wach", "Acordado"],
     // XML
     "XML non valido: %@": ["Invalid XML: %@", "XML no válido: %@", "XML non valide : %@", "Ungültiges XML: %@", "XML inválido: %@"],
     "XML vuoto": ["Empty XML", "XML vacío", "XML vide", "Leeres XML", "XML vazio"],

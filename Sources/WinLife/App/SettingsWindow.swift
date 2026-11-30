@@ -16,11 +16,15 @@ final class SettingsWindow: NSObject, NSToolbarDelegate {
     private var window: NSWindow?
     private var toolbar: NSToolbar?
 
-    /// Short tab labels (the toolbar has room for ~8 characters per tab).
-    private static let shortTitles: [String: String] = [
-        "fileConverter": "Converti", "systemMonitor": "Monitor", "clipboard": "Appunti", "colorPicker": "Colori",
-        "trueClose": "Chiudi", "finderCut": "Taglia", "altTab": "Alt-Tab", "dockPreview": "Dock", "screenshot": "Catture", "caffeinate": "Sveglio", "battery": "Batteria",
-    ]
+    /// Short tab labels (the toolbar has room for ~8 characters per tab). Literal L(...) calls, so the
+    /// translation table tooling sees these keys.
+    private static var shortTitles: [String: String] {
+        [
+            "fileConverter": L("Converti"), "systemMonitor": L("Monitor"), "clipboard": L("Appunti"),
+            "colorPicker": L("Colori"), "trueClose": L("Chiudi"), "finderCut": L("Taglia"), "altTab": L("Alt-Tab"),
+            "dockPreview": L("Dock"), "screenshot": L("Catture"), "caffeinate": L("Sveglio"), "battery": L("Batteria"),
+        ]
+    }
 
     private var tabIDs: [String] { [Self.generalID] + ModuleRegistry.shared.all.map(\.id) }
 
@@ -98,7 +102,7 @@ final class SettingsWindow: NSObject, NSToolbarDelegate {
             item.label = L("Generale")
             item.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         } else if let m = ModuleRegistry.shared.module(id.rawValue) {
-            item.label = L(Self.shortTitles[m.id] ?? m.title)
+            item.label = Self.shortTitles[m.id] ?? m.title
             item.toolTip = m.title
             item.image = NSImage(systemSymbolName: m.symbol, accessibilityDescription: m.title)
         }
