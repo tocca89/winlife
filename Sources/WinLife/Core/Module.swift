@@ -51,6 +51,7 @@ final class ModuleRegistry {
         DockPreviewModule(),
         ScreenshotModule(),
         CaffeinateModule(),
+        BatteryModule(),
     ]
 
     /// Modules currently running.
