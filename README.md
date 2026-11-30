@@ -44,7 +44,7 @@ Everything runs **locally on your Mac**: no accounts, no uploads, no tracking.
 Available in **English, Italiano, Español, Français, Deutsch and Português** (follows your system language, or pick one in Settings).
 
 <p align="center">
-  <img src="docs/settings-screenshot.png" width="400" alt="Screenshot settings">
+  <img src="docs/settings-clipboard.png" width="400" alt="Clipboard settings">
   <img src="docs/settings-battery.png" width="400" alt="Battery settings">
 </p>
 

@@ -44,7 +44,7 @@ Tutto gira **sul tuo Mac**: niente account, niente upload, niente tracciamento.
 Disponibile in **Italiano, English, Español, Français, Deutsch e Português** (segue la lingua del sistema, o la scegli nelle Impostazioni).
 
 <p align="center">
-  <img src="docs/settings-screenshot.png" width="400" alt="Impostazioni degli screenshot">
+  <img src="docs/settings-clipboard.png" width="400" alt="Impostazioni della cronologia appunti">
   <img src="docs/settings-battery.png" width="400" alt="Impostazioni della batteria">
 </p>
 
