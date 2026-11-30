@@ -110,72 +110,93 @@ struct FileConverterSettingsView: View {
     @AppStorage("ffmpegPath") private var ffmpegPath = ""
 
     var body: some View {
-        Section(L("Ruote")) {
-            keyPicker(L("Converti"), $convertKey)
-            keyPicker(L("Strumenti"), $toolsKey)
-            keyPicker(L("Azioni"), $actionsKey)
+        Section {
+            keyPicker(L("Ruota Converti"), $convertKey)
+            keyPicker(L("Ruota Strumenti"), $toolsKey)
+            keyPicker(L("Ruota Azioni"), $actionsKey)
             if Set([convertKey, toolsKey, actionsKey]).count < 3 {
-                Label(L("Due ruote usano lo stesso tasto"), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                LabeledContent("") {
+                    Label(L("Due ruote usano lo stesso tasto"), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
             }
-            HStack {
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(L("Hot key globale: ⌃⌥R apre la ruota sui file selezionati nel Finder."))
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer()
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button(L("Come si usa"), action: showWelcome).controlSize(.small)
             }
         }
-        Section(L("Output")) {
-            Picker(L("Salva i file"), selection: $outputMode) {
-                Text(L("Accanto all'originale")).tag(0)
-                Text(L("In Download")).tag(1)
-                Text(L("In una cartella…")).tag(2)
+        Section {
+            LabeledContent(L("Salva i file")) {
+                Picker("", selection: $outputMode) {
+                    Text(L("Accanto all'originale")).tag(0)
+                    Text(L("In Download")).tag(1)
+                    Text(L("In una cartella…")).tag(2)
+                }
+                .labelsHidden().fixedSize()
             }
             if outputMode == 2 {
-                HStack {
-                    Text(customFolder.isEmpty ? L("Nessuna cartella") : customFolder)
-                        .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                    Spacer()
-                    Button(L("Scegli…")) {
-                        let p = NSOpenPanel()
-                        p.canChooseFiles = false
-                        p.canChooseDirectories = true
-                        p.canCreateDirectories = true
-                        if p.runModal() == .OK, let u = p.url { customFolder = u.path }
+                LabeledContent(L("Cartella")) {
+                    HStack(spacing: 8) {
+                        Text(customFolder.isEmpty ? L("Nessuna cartella") : customFolder)
+                            .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary).frame(maxWidth: 220, alignment: .leading)
+                        Button(L("Scegli…")) {
+                            let p = NSOpenPanel()
+                            p.canChooseFiles = false
+                            p.canChooseDirectories = true
+                            p.canCreateDirectories = true
+                            if p.runModal() == .OK, let u = p.url { customFolder = u.path }
+                        }
                     }
                 }
             }
-            HStack {
-                Text(L("Qualità JPG/HEIC/WebP"))
-                Slider(value: $quality, in: 0.3...1.0)
-                Text("\(Int(quality * 100))%").monospacedDigit().frame(width: 40, alignment: .trailing)
-            }
-            Picker(L("Risoluzione PDF → immagini"), selection: $pdfDPI) {
-                Text("72 DPI").tag(72.0)
-                Text("150 DPI").tag(150.0)
-                Text("300 DPI").tag(300.0)
-                Text("600 DPI").tag(600.0)
-            }
-            Toggle(L("Mostra nel Finder al termine"), isOn: $revealAfter)
-            Toggle(L("Suono al termine"), isOn: $playSound)
-        }
-        Section("ffmpeg") {
-            HStack {
-                Text("ffmpeg (audio/video)")
-                Spacer()
-                if let p = Shell.ffmpeg {
-                    Label(p, systemImage: "checkmark.circle.fill").foregroundStyle(.green).lineLimit(1)
-                } else {
-                    Label(L("non trovato"), systemImage: "xmark.circle").foregroundStyle(.secondary)
-                    Button(L("Installa…")) { FFmpegInstaller.shared.show() }.controlSize(.small)
+            LabeledContent(L("Qualità JPG/HEIC/WebP")) {
+                HStack(spacing: 8) {
+                    Slider(value: $quality, in: 0.3...1.0).frame(width: 180)
+                    Text("\(Int(quality * 100))%").monospacedDigit().foregroundStyle(.secondary)
                 }
             }
-            TextField(L("Percorso ffmpeg personalizzato"), text: $ffmpegPath, prompt: Text(L("automatico")))
+            LabeledContent(L("Risoluzione PDF")) {
+                Picker("", selection: $pdfDPI) {
+                    Text("72 DPI").tag(72.0)
+                    Text("150 DPI").tag(150.0)
+                    Text("300 DPI").tag(300.0)
+                    Text("600 DPI").tag(600.0)
+                }
+                .labelsHidden().fixedSize()
+            }
+            LabeledContent(L("Al termine")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(L("Mostra nel Finder al termine"), isOn: $revealAfter)
+                    Toggle(L("Suono al termine"), isOn: $playSound)
+                }
+            }
+        }
+        Section {
+            LabeledContent("ffmpeg") {
+                if let p = Shell.ffmpeg {
+                    Label(p, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: 300, alignment: .leading)
+                } else {
+                    HStack(spacing: 8) {
+                        Label(L("non trovato"), systemImage: "xmark.circle").foregroundStyle(.secondary)
+                        Button(L("Installa…")) { FFmpegInstaller.shared.show() }.controlSize(.small)
+                    }
+                }
+            }
+            LabeledContent(L("Percorso ffmpeg")) {
+                TextField("", text: $ffmpegPath, prompt: Text(L("automatico")))
+                    .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 260)
+            }
         }
     }
 
     private func keyPicker(_ title: String, _ value: Binding<Int>) -> some View {
-        Picker(title, selection: value) {
-            ForEach(ModKey.allCases) { k in Text("\(k.glyph)  \(k.name)").tag(k.rawValue) }
+        LabeledContent(title) {
+            Picker("", selection: value) {
+                ForEach(ModKey.allCases) { k in Text("\(k.glyph)  \(k.name)").tag(k.rawValue) }
+            }
+            .labelsHidden().fixedSize()
         }
     }
 }

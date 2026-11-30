@@ -236,46 +236,58 @@ struct ClipboardSettingsView: View {
     @AppStorage(ClipboardPrefs.excludedKey) private var excludedRaw = ClipboardPrefs.defaultExcludedRaw
 
     var body: some View {
-        Section(L("Barra dei menu")) {
-            Toggle(L("Mostra icona nella barra dei menu"), isOn: $showIcon)
-            Text(L("Con l'icona spenta restano la scorciatoia e il menu di WinLife. Sui MacBook con notch le icone possono sparire quando la barra dei menu è piena."))
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        Section(L("Cronologia")) {
-            Stepper(value: $maxItems, in: 20...2000, step: 50) {
-                Text(L("Elementi massimi: %d", maxItems))
+        Section {
+            LabeledContent(L("Barra dei menu")) {
+                Toggle(L("Mostra icona nella barra dei menu"), isOn: $showIcon)
             }
-            Text(L("I elementi fissati non vengono mai eliminati dal limite."))
-                .font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Text(L("Scorciatoia globale"))
-                Spacer()
+        } footer: {
+            Text(L("Con l'icona spenta restano la scorciatoia e il menu di WinLife. Sui MacBook con notch le icone possono sparire quando la barra dei menu è piena."))
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        }
+        Section {
+            LabeledContent(L("Elementi massimi")) {
+                HStack(spacing: 8) {
+                    TextField("", value: $maxItems, format: .number)
+                        .textFieldStyle(.roundedBorder).labelsHidden().multilineTextAlignment(.trailing).frame(width: 70)
+                    Stepper("", value: $maxItems, in: 20...2000, step: 50).labelsHidden()
+                }
+            }
+            LabeledContent(L("Scorciatoia globale")) {
                 Text(ClipboardModule.hotKey.display).font(.system(.body, design: .rounded).weight(.semibold))
             }
-            Button(L("Svuota cronologia"), role: .destructive, action: clear)
+            LabeledContent(L("Cronologia")) {
+                Button(L("Svuota cronologia"), role: .destructive, action: clear)
+            }
+        } footer: {
+            Text(L("I elementi fissati non vengono mai eliminati dal limite."))
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
-        Section(L("App escluse")) {
-            let ids = ClipboardPrefs.parse(excludedRaw)
-            ForEach(ids, id: \.self) { bid in
-                HStack {
-                    Text(bid).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button { remove(bid) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
+        Section {
+            LabeledContent(L("App escluse")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(ClipboardPrefs.parse(excludedRaw), id: \.self) { bid in
+                        HStack(spacing: 6) {
+                            Text(bid).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                            Button { remove(bid) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Button(L("Aggiungi app in primo piano")) {
+                            if let b = frontmostBundleID() { add(b) }
+                        }
+                        Button(L("Scegli app…")) { chooseApp() }
+                    }
                 }
             }
-            HStack {
-                Button(L("Aggiungi app in primo piano")) {
-                    if let b = frontmostBundleID() { add(b) }
-                }
-                Button(L("Scegli app…")) { chooseApp() }
-            }
+        } footer: {
             Text(L("Ciò che copi da queste app non viene salvato. Gli elementi segnati come riservati (password manager) sono sempre ignorati."))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
-        Section(L("Incolla diretto")) {
+        Section {
             PermissionRows(permissions: [.accessibility])
+        } footer: {
             Text(L("Serve per incollare direttamente nell'app attiva. Senza, l'elemento viene solo copiato negli appunti."))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
     }
 

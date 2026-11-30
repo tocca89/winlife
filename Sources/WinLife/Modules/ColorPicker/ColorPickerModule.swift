@@ -261,24 +261,31 @@ struct ColorPickerSettingsView: View {
     @AppStorage(ColorPickerModule.showIconKey) private var showIcon = true
 
     var body: some View {
-        Section(L("Barra dei menu")) {
-            Toggle(L("Mostra icona nella barra dei menu"), isOn: $showIcon)
-            Text(L("Con l'icona spenta restano la scorciatoia e il menu di WinLife. Sui MacBook con notch le icone possono sparire quando la barra dei menu è piena."))
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        Section(L("Scorciatoia")) {
-            Picker(L("Formato copiato"), selection: $format) {
-                ForEach(ColorFormat.allCases) { f in Text(f.title).tag(f.rawValue) }
+        Section {
+            LabeledContent(L("Barra dei menu")) {
+                Toggle(L("Mostra icona nella barra dei menu"), isOn: $showIcon)
             }
-            Toggle(L("Hex maiuscolo"), isOn: $uppercase)
-            HStack {
-                Text(L("Scorciatoia globale"))
-                Spacer()
+        } footer: {
+            Text(L("Con l'icona spenta restano la scorciatoia e il menu di WinLife. Sui MacBook con notch le icone possono sparire quando la barra dei menu è piena."))
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        }
+        Section {
+            LabeledContent(L("Formato copiato")) {
+                Picker("", selection: $format) {
+                    ForEach(ColorFormat.allCases) { f in Text(f.title).tag(f.rawValue) }
+                }
+                .labelsHidden().fixedSize()
+            }
+            LabeledContent(L("Hex")) {
+                Toggle(L("Hex maiuscolo"), isOn: $uppercase)
+            }
+            LabeledContent(L("Scorciatoia globale")) {
                 Text(ColorPickerModule.hotKey.display).font(.system(.body, design: .rounded).weight(.semibold))
             }
-        }
-        Section(L("Cronologia")) {
-            Button(L("Svuota cronologia"), role: .destructive) { ColorPickerModel.shared.clearHistory() }
+            LabeledContent(L("Cronologia")) {
+                Button(L("Svuota cronologia"), role: .destructive) { ColorPickerModel.shared.clearHistory() }
+            }
         }
     }
+
 }

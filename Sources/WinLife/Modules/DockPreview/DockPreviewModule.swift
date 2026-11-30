@@ -63,17 +63,26 @@ struct DockPreviewSettingsView: View {
     @AppStorage(DockPreviewPrefs.thumbnailSizeKey) private var size = ThumbnailSizePreset.medium.rawValue
 
     var body: some View {
-        Section(L("Anteprime")) {
-            VStack(alignment: .leading) {
-                Text(L("Ritardo prima di mostrare: %@ s", String(format: "%.2f", delay)))
-                Slider(value: $delay, in: 0.1...1, step: 0.05)
+        Section {
+            LabeledContent(L("Ritardo")) {
+                HStack(spacing: 8) {
+                    Slider(value: $delay, in: 0.1...1).frame(width: 180)
+                    Text(String(format: "%.2f s", delay)).monospacedDigit().foregroundStyle(.secondary)
+                }
             }
-            Picker(L("Dimensione anteprime"), selection: $size) {
-                ForEach(ThumbnailSizePreset.allCases) { p in Text(p.label).tag(p.rawValue) }
+            LabeledContent(L("Dimensione anteprime")) {
+                Picker("", selection: $size) {
+                    ForEach(ThumbnailSizePreset.allCases) { p in Text(p.label).tag(p.rawValue) }
+                }
+                .labelsHidden().fixedSize()
             }
-            Toggle(L("Mostra finestre ridotte a icona e di app nascoste"), isOn: $showMinimized)
+            LabeledContent(L("Finestre")) {
+                Toggle(L("Mostra finestre ridotte a icona e di app nascoste"), isOn: $showMinimized)
+            }
+        } footer: {
             Text(L("Clic su un'anteprima per passare alla finestra; i pulsanti sull'anteprima la chiudono o la riducono a icona. Le app senza finestre non mostrano nulla."))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
     }
+
 }

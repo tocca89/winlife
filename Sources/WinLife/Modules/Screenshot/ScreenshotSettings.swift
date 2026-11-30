@@ -166,6 +166,9 @@ enum ShotAction: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Shorter label for the settings page's left column.
+    var settingsTitle: String { self == .ocr ? L("Testo/QR istantaneo") : title }
+
     var defaultCombo: KeyCombo? {
         switch self {
         case .fullscreen: KeyCombo(kVK_ANSI_1, [.shift, .command], "1")
@@ -277,12 +280,12 @@ struct ScreenshotSettingsView: View {
 
     var body: some View {
         Section {
-            LabeledContent(L("Sfondo screenshot finestra")) {
+            LabeledContent(L("Sfondo finestra")) {
                 WindowBackgroundPicker(selection: $windowBg, color: $windowBgColor)
             }
         }
         Section {
-            LabeledContent(L("Altezza massima scorrimento")) {
+            LabeledContent(L("Altezza max scorrimento")) {
                 HStack(spacing: 4) {
                     TextField("px", value: $scrollMax, format: .number.grouping(.automatic))
                         .textFieldStyle(.roundedBorder)
@@ -302,7 +305,9 @@ struct ScreenshotSettingsView: View {
                 }
                 .frame(maxWidth: 220)
             }
-            Toggle(L("Parti dall'inizio della pagina"), isOn: $fromTop)
+            LabeledContent(L("Scorrimento")) {
+                Toggle(L("Parti dall'inizio della pagina"), isOn: $fromTop)
+            }
             if !Permission.accessibility.isGranted {
                 LabeledContent(L("Scorrimento automatico")) {
                     Button(L("Concedi Accessibilità…")) { Permission.accessibility.request() }
@@ -313,18 +318,24 @@ struct ScreenshotSettingsView: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         Section {
-            Picker(L("Selettore area"), selection: $classic) {
-                Text(L("Avanzato")).tag(false)
-                Text(L("Classico")).tag(true)
+            LabeledContent(L("Selettore area")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Picker("", selection: $classic) {
+                        Text(L("Avanzato")).tag(false)
+                        Text(L("Classico")).tag(true)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.radioGroup)
+                    .horizontalRadioGroupLayout()
+                    Text(classic
+                         ? L("Il selettore classico non blocca lo schermo: è più rapido, ma senza lente d'ingrandimento.")
+                         : L("Il selettore avanzato blocca lo schermo, mostra la lente d'ingrandimento e permette Spazio per spostare la selezione."))
+                        .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .pickerStyle(.radioGroup)
-            .horizontalRadioGroupLayout()
-            Text(classic
-                 ? L("Il selettore classico non blocca lo schermo: è più rapido, ma senza lente d'ingrandimento.")
-                 : L("Il selettore avanzato blocca lo schermo, mostra la lente d'ingrandimento e permette Spazio per spostare la selezione."))
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle(L("Lente d'ingrandimento mobile"), isOn: $magnifier)
-                .disabled(classic)
+            LabeledContent(L("Lente")) {
+                Toggle(L("Lente d'ingrandimento mobile"), isOn: $magnifier).disabled(classic)
+            }
         }
         Section {
             LabeledContent(L("Dopo lo screenshot")) {
@@ -335,24 +346,31 @@ struct ScreenshotSettingsView: View {
                 }
                 .toggleStyle(.checkbox)
             }
-            Picker(L("Dopo un'area, mostra"), selection: $areaThumbnail) {
-                Text(L("Miniatura")).tag(true)
-                Text(L("Editor")).tag(false)
+            LabeledContent(L("Dopo un'area, mostra")) {
+                Picker("", selection: $areaThumbnail) {
+                    Text(L("Miniatura")).tag(true)
+                    Text(L("Editor")).tag(false)
+                }
+                .labelsHidden()
+                .pickerStyle(.radioGroup)
+                .horizontalRadioGroupLayout()
+                .disabled(!show)
             }
-            .pickerStyle(.radioGroup)
-            .horizontalRadioGroupLayout()
-            .disabled(!show)
-            Picker(L("Nascondi miniatura"), selection: $thumbnailHide) {
-                Text(L("Manualmente (pulsante chiudi)")).tag(ThumbnailHide.manual.rawValue)
-                Text(L("Dopo 5 s")).tag(ThumbnailHide.after5.rawValue)
-                Text(L("Dopo 10 s")).tag(ThumbnailHide.after10.rawValue)
-                Text(L("Dopo 30 s")).tag(ThumbnailHide.after30.rawValue)
+            LabeledContent(L("Nascondi miniatura")) {
+                Picker("", selection: $thumbnailHide) {
+                    Text(L("Manualmente (pulsante chiudi)")).tag(ThumbnailHide.manual.rawValue)
+                    Text(L("Dopo 5 s")).tag(ThumbnailHide.after5.rawValue)
+                    Text(L("Dopo 10 s")).tag(ThumbnailHide.after10.rawValue)
+                    Text(L("Dopo 30 s")).tag(ThumbnailHide.after30.rawValue)
+                }
+                .labelsHidden().fixedSize()
+                .disabled(!show || !areaThumbnail)
             }
-            .disabled(!show || !areaThumbnail)
             LabeledContent(L("Cartella")) {
-                HStack {
+                HStack(spacing: 8) {
                     Text(folder.isEmpty ? ShotPrefs.defaultFolder.path : folder)
                         .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                        .frame(maxWidth: 180, alignment: .leading)
                     Button(L("Scegli…")) {
                         let p = NSOpenPanel()
                         p.canChooseFiles = false
@@ -365,32 +383,43 @@ struct ScreenshotSettingsView: View {
                     }
                 }
             }
-            Toggle(L("Salva le catture Retina a 1x"), isOn: $downscale)
-            Toggle(L("Suono di scatto"), isOn: $sound)
+            LabeledContent(L("Opzioni")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(L("Salva le catture Retina a 1x"), isOn: $downscale)
+                    Toggle(L("Suono di scatto"), isOn: $sound)
+                }
+            }
         } footer: {
             Text(L("Con «Salva» ogni cattura viene salvata subito nella cartella e le modifiche nell'editor aggiornano lo stesso file."))
                 .font(.caption).foregroundStyle(.secondary)
         }
-        Section(L("Come riassegnare le scorciatoie predefinite")) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L("1. Vai in Impostazioni di Sistema → Tastiera → Abbreviazioni da tastiera"))
-                Button(L("Apri Impostazioni di Sistema")) { Self.openKeyboardSettings() }
-                    .padding(.leading, 14)
-                Text(L("2. Seleziona «Istantanee schermo» e togli le spunte alle scorciatoie di sistema"))
-                Text(L("3. Inserisci ⇧⌘3 in Finestra e ⇧⌘4 in Area qui sotto"))
+        Section {
+            LabeledContent(L("Scorciatoie di sistema")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L("1. Vai in Impostazioni di Sistema → Tastiera → Abbreviazioni da tastiera"))
+                    Text(L("2. Seleziona «Istantanee schermo» e togli le spunte alle scorciatoie di sistema"))
+                    Text(L("3. Inserisci ⇧⌘3 in Finestra e ⇧⌘4 in Area qui sotto"))
+                    Button(L("Apri Impostazioni di Sistema")) { Self.openKeyboardSettings() }
+                }
+                .font(.callout)
+                .frame(maxWidth: 360, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.callout)
             if ShotAction.allCases.contains(where: status.systemConflict) {
-                Label(L("Le scorciatoie di macOS per le istantanee sono ancora attive: macOS le intercetta prima di WinLife. Disattivale come spiegato sopra."),
-                      systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange).font(.callout)
+                LabeledContent("") {
+                    Label(L("Le scorciatoie di macOS per le istantanee sono ancora attive: macOS le intercetta prima di WinLife. Disattivale come spiegato sopra."),
+                          systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange).font(.callout)
+                        .frame(maxWidth: 360, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+        } footer: {
+            Text(L("Come riassegnare le scorciatoie predefinite")).font(.caption).foregroundStyle(.secondary)
         }
         .onAppear { status.refreshSystem() }
         Section {
             ForEach(ShotAction.allCases) { a in row(a) }
-        } header: {
-            Text(L("Scorciatoie"))
         } footer: {
             Text(L("Trascina per selezionare · Spazio durante il trascinamento sposta la selezione · Invio cattura lo schermo intero · Esc annulla"))
                 .font(.caption).foregroundStyle(.secondary)
@@ -399,8 +428,8 @@ struct ScreenshotSettingsView: View {
 
     @ViewBuilder private func row(_ a: ShotAction) -> some View {
         let _ = status.revision
-        LabeledContent(a.title) {
-            VStack(alignment: .trailing, spacing: 2) {
+        LabeledContent(a.settingsTitle) {
+            VStack(alignment: .leading, spacing: 2) {
                 ShortcutRecorder(combo: ShotHotkeys.combo(for: a), onChange: { setCombo(a, $0) }, onRecordingChange: recording)
                     .frame(width: 150, height: 24)
                 if let c = status.conflicts[a] {
@@ -429,12 +458,12 @@ struct WindowBackgroundPicker: View {
     @Binding var color: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 8) {
             ForEach(WindowBackground.allCases) { bg in
                 VStack(spacing: 6) {
                     Button { selection = bg.rawValue } label: {
                         preview(bg)
-                            .frame(width: 84, height: 54)
+                            .frame(width: 70, height: 46)
                             .clipShape(RoundedRectangle(cornerRadius: 7))
                             .overlay(RoundedRectangle(cornerRadius: 7)
                                 .strokeBorder(selection == bg.rawValue ? Color.accentColor : Color.primary.opacity(0.15),

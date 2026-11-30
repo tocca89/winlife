@@ -74,26 +74,38 @@ struct AltTabSettingsView: View {
     @AppStorage(AltTabPrefs.thumbnailSizeKey) private var size = ThumbnailSizePreset.medium.rawValue
 
     var body: some View {
-        Section(L("Scorciatoia")) {
-            Picker(L("Apri il selettore con"), selection: $shortcut) {
-                ForEach(SwitcherShortcut.allCases) { s in Text(s.display).tag(s.rawValue) }
+        Section {
+            LabeledContent(L("Apri il selettore con")) {
+                Picker("", selection: $shortcut) {
+                    ForEach(SwitcherShortcut.allCases) { s in Text(s.display).tag(s.rawValue) }
+                }
+                .labelsHidden().fixedSize()
             }
-            Text(L("Tieni premuto il modificatore e premi più volte il tasto per scorrere; rilascia per passare alla finestra. Un tocco rapido torna alla finestra precedente."))
-                .font(.caption).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(L("Con il selettore aperto")).font(.caption.weight(.semibold))
-                Text(L("Tab / ⇧Tab e frecce: sposta la selezione   Esc: annulla"))
-                Text(L("W: chiudi finestra   M: riduci a icona   Q: esci dall'app   H: nascondi app"))
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("Tieni premuto il modificatore e premi più volte il tasto per scorrere; rilascia per passare alla finestra. Un tocco rapido torna alla finestra precedente."))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Con il selettore aperto")).fontWeight(.semibold)
+                    Text(L("Tab / ⇧Tab e frecce: sposta la selezione   Esc: annulla"))
+                    Text(L("W: chiudi finestra   M: riduci a icona   Q: esci dall'app   H: nascondi app"))
+                }
             }
-            .font(.caption).foregroundStyle(.secondary)
+            .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
-        Section(L("Finestre")) {
-            Toggle(L("Mostra finestre ridotte a icona e di app nascoste"), isOn: $showMinimized)
-            Picker(L("Dimensione anteprime"), selection: $size) {
-                ForEach(ThumbnailSizePreset.allCases) { p in Text(p.label).tag(p.rawValue) }
+        Section {
+            LabeledContent(L("Finestre")) {
+                Toggle(L("Mostra finestre ridotte a icona e di app nascoste"), isOn: $showMinimized)
             }
+            LabeledContent(L("Dimensione anteprime")) {
+                Picker("", selection: $size) {
+                    ForEach(ThumbnailSizePreset.allCases) { p in Text(p.label).tag(p.rawValue) }
+                }
+                .labelsHidden().fixedSize()
+            }
+        } footer: {
             Text(L("Vengono mostrate le finestre dello Spazio corrente: macOS non permette di elencare quelle degli altri Spazi senza API private."))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
     }
+
 }

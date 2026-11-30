@@ -231,19 +231,26 @@ struct SystemMonitorSettingsView: View {
     @AppStorage("systemMonitor.showTemp") private var showTemp = true
 
     var body: some View {
-        Section(L("Barra dei menu")) {
-            Toggle("CPU", isOn: $showCPU)
-            Toggle("RAM", isOn: $showRAM)
-            Toggle(L("Temperatura"), isOn: $showTemp)
-        }
-        Section(L("Aggiornamento")) {
-            Picker(L("Intervallo"), selection: $interval) {
-                Text(L("1 secondo")).tag(1.0)
-                Text(L("2 secondi")).tag(2.0)
-                Text(L("5 secondi")).tag(5.0)
+        LabeledContent(L("Barra dei menu")) {
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("CPU", isOn: $showCPU)
+                Toggle("RAM", isOn: $showRAM)
+                Toggle(L("Temperatura"), isOn: $showTemp)
             }
+        }
+        Section {
+            LabeledContent(L("Intervallo")) {
+                Picker("", selection: $interval) {
+                    Text(L("1 secondo")).tag(1.0)
+                    Text(L("2 secondi")).tag(2.0)
+                    Text(L("5 secondi")).tag(5.0)
+                }
+                .labelsHidden().fixedSize()
+            }
+        } footer: {
             Text(L("Clic sull'icona per aprire il dettaglio con grafico e processi principali."))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
     }
+
 }

@@ -218,33 +218,36 @@ struct TrueCloseSettingsView: View {
     @AppStorage(TrueCloseModule.delayKey) private var delay = TrueCloseModule.defaultDelay
 
     var body: some View {
-        Section(L("Ritardo")) {
-            HStack {
-                Text(L("Chiudi solo dopo %@ secondi", String(format: "%.1f", delay)))
-                Slider(value: $delay, in: 0...5, step: 0.1)
+        Section {
+            LabeledContent(L("Ritardo")) {
+                HStack(spacing: 8) {
+                    Slider(value: $delay, in: 0...5).frame(width: 180)
+                    Text(String(format: "%.1f s", delay)).monospacedDigit().foregroundStyle(.secondary)
+                }
             }
         }
-        Section(L("App escluse")) {
-            ForEach(TrueCloseLogic.parse(excludedRaw), id: \.self) { bid in
-                HStack {
-                    Text(bid).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    if TrueCloseLogic.alwaysExcluded.contains(bid) {
-                        Image(systemName: "lock").foregroundStyle(.secondary)
-                    } else {
-                        Button { remove(bid) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
+        Section {
+            LabeledContent(L("App escluse")) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(TrueCloseLogic.parse(excludedRaw), id: \.self) { bid in
+                        HStack(spacing: 6) {
+                            Text(bid).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                            if TrueCloseLogic.alwaysExcluded.contains(bid) {
+                                Image(systemName: "lock").foregroundStyle(.secondary)
+                            } else {
+                                Button { remove(bid) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        Button(L("Aggiungi app in primo piano")) { if let b = frontmostBundleID() { add(b) } }
+                        Button(L("Scegli app…")) { chooseApp() }
                     }
                 }
             }
-            HStack {
-                Button(L("Aggiungi app in primo piano")) { if let b = frontmostBundleID() { add(b) } }
-                Button(L("Scegli app…")) { chooseApp() }
-            }
+        } footer: {
             Text(L("Queste app restano aperte anche senza finestre. Finder non viene mai chiuso. Le app con documenti non salvati chiedono comunque se salvare."))
-                .font(.caption).foregroundStyle(.secondary)
-        }
-        Section(L("Permessi")) {
-            PermissionRows(permissions: [.accessibility])
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
     }
 

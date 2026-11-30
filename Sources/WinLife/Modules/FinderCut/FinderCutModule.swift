@@ -135,13 +135,14 @@ struct FinderCutSettingsView: View {
     @AppStorage(FinderCutModule.showHUDKey) private var showHUD = true
 
     var body: some View {
-        Section(L("Come funziona")) {
+        Section {
+            LabeledContent(L("Avviso")) {
+                Toggle(L("Mostra l'avviso «Pronto per spostare»"), isOn: $showHUD)
+            }
+        } footer: {
             Text(L("In Finder, ⌘X segna i file selezionati e ⌘V li sposta nella cartella aperta. Esc annulla. Non agisce mentre scrivi in un campo di testo."))
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle(L("Mostra l'avviso «Pronto per spostare»"), isOn: $showHUD)
-        }
-        Section(L("Permessi")) {
-            PermissionRows(permissions: [.accessibility])
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
     }
+
 }
