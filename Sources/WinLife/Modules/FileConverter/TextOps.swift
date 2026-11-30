@@ -101,7 +101,17 @@ nonisolated enum TextOps {
             ("HTML", "html", toHTML),
             ("Markdown", "md", toMarkdown),
         ]
-        return targets.map { label, ext, f in
+        let xlsx = WheelItem(title: "Excel", ext: "xlsx") { urls in
+            try urls.map { u in
+                let text = try readText(u)
+                let sep = separator(for: u, text: text)
+                let out = Engine.output(for: u, ext: "xlsx")
+                // ";"-separated files come from locales that write decimals with a comma.
+                try XLSXWriter.write(parse(text, sep: sep), to: out, decimalComma: sep == ";")
+                return out
+            }
+        }
+        return [xlsx] + targets.map { label, ext, f in
             WheelItem(title: label, ext: ext) { urls in
                 try urls.map { u in
                     let text = try readText(u)
