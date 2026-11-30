@@ -435,3 +435,71 @@ private func syntheticPage(width: Int, height: Int) -> GrayBitmap {
     #expect(found("server 192.168.1.20 attivo") == ["192.168.1.20"])
     #expect(found("Riunione il 30/11/2026 alle 14:30, prezzo 1.299,00 €").isEmpty)
 }
+
+// MARK: Phase 6: Shottr general settings
+
+@Test func afterCaptureSettingsMigration() {
+    // Defaults of the old version: editor + auto-save + auto-copy.
+    #expect(ShotSettingsMigration.afterFlags(oldAction: nil, autoSave: nil, autoCopy: nil) == (true, true, true))
+    // "Copy only" with auto-save off.
+    #expect(ShotSettingsMigration.afterFlags(oldAction: 1, autoSave: false, autoCopy: false) == (false, true, false))
+    // "Save only".
+    #expect(ShotSettingsMigration.afterFlags(oldAction: 2, autoSave: false, autoCopy: false) == (false, false, true))
+    #expect(ShotSettingsMigration.afterFlags(oldAction: 0, autoSave: false, autoCopy: true) == (true, true, false))
+    #expect(ShotSettingsMigration.windowBackground(oldShadow: nil) == .transparent)
+    #expect(ShotSettingsMigration.windowBackground(oldShadow: true) == .transparent)
+    #expect(ShotSettingsMigration.windowBackground(oldShadow: false) == .trim)
+}
+
+@Test func settingsMigrationWritesOnlyMissingKeys() throws {
+    let suite = "winlife.tests.migration.\(UUID().uuidString)"
+    let d = try #require(UserDefaults(suiteName: suite))
+    defer { d.removePersistentDomain(forName: suite) }
+    d.set(1, forKey: ShotPrefs.afterKey)            // old: copy only
+    d.set(false, forKey: ShotPrefs.autoSaveKey)
+    d.set(false, forKey: ShotPrefs.shadowKey)
+    d.set(true, forKey: ShotPrefs.saveKey)            // already chosen in the new UI: kept
+    ShotSettingsMigration.migrate(d)
+    #expect(d.bool(forKey: ShotPrefs.showKey) == false)
+    #expect(d.bool(forKey: ShotPrefs.copyKey) == true)
+    #expect(d.bool(forKey: ShotPrefs.saveKey) == true)
+    #expect(d.string(forKey: ShotPrefs.windowBgKey) == WindowBackground.trim.rawValue)
+    // Running it again changes nothing.
+    d.set(WindowBackground.wallpaper.rawValue, forKey: ShotPrefs.windowBgKey)
+    ShotSettingsMigration.migrate(d)
+    #expect(d.string(forKey: ShotPrefs.windowBgKey) == WindowBackground.wallpaper.rawValue)
+}
+
+@Test func thumbnailAutoHideTiming() {
+    var manual = ThumbnailTimer(.manual)
+    for _ in 0..<1000 { do { let r = manual.tick(1, hovering: false); #expect(!r) } }
+
+    var t = ThumbnailTimer(.after5)
+    do { let r = t.tick(4.75, hovering: false); #expect(!r) }
+    do { let r = t.tick(0.25, hovering: false); #expect(r) }            // 5 s reached
+
+    // Hovering pauses; leaving gives at least 2 s more.
+    var h = ThumbnailTimer(.after10)
+    do { let r = h.tick(9.5, hovering: false); #expect(!r) }
+    for _ in 0..<40 { do { let r = h.tick(0.25, hovering: true); #expect(!r) } }
+    #expect(h.elapsed == 8)
+    do { let r = h.tick(1.75, hovering: false); #expect(!r) }
+    do { let r = h.tick(0.25, hovering: false); #expect(r) }
+    #expect(ThumbnailHide.after30.delay == 30)
+    #expect(ThumbnailHide.manual.delay == nil)
+}
+
+@Test func scrollSpeedMappingAndWindowBackgroundCompose() throws {
+    #expect(ScrollSpeed.stepFraction(0) == 0.45)
+    #expect(ScrollSpeed.stepFraction(1) == 0.75)          // never beyond the stitcher's 75 % limit
+    #expect(ScrollSpeed.stepFraction(5) == 0.75)
+    #expect(ScrollSpeed.settleMilliseconds(0) == 280)
+    #expect(ScrollSpeed.settleMilliseconds(1) == 100)
+
+    let win = try #require(syntheticTextImage("window", width: 200))
+    let out = try #require(ShotCompose.place(win, padding: 80, on: .color(ColorValue(r: 1, g: 0, b: 0))))
+    #expect(out.width == win.width + 160 && out.height == win.height + 160)
+    let bmp = try #require(RGBABitmap(image: out))
+    #expect(bmp.rgb(5, 5) == (255, 0, 0))                // margin = solid color
+    #expect(bmp.rgb(90, 90) == (255, 255, 255))           // window content
+}

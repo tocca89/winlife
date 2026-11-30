@@ -2,15 +2,12 @@ import AppKit
 
 /// Scrolling capture of a region, stitched vertically by `ScrollStitcher`.
 /// - **Automatic** (Accessibility granted): WinLife posts scroll-wheel events inside the region, waits for the
-///   content to settle, captures, and stops by itself at the bottom of the page, at `maxHeight`, or on Esc / Fine.
+///   content to settle, captures, and stops by itself at the bottom of the page, at the maximum height set in
+///   Settings, or on Esc / Fine. The speed setting changes the step size and the settle wait.
 /// - **Manual** (fallback): grabs the region ~10 times a second while the user scrolls.
 final class ScrollingCapture {
     private static var current: ScrollingCapture?
 
-    /// Stop once the stitched image is this tall (pixels).
-    static let maxHeight = 30_000
-    /// Each automatic step scrolls this fraction of the region height (the stitcher needs ≥ 25 % overlap).
-    static let stepFraction: CGFloat = 0.7
 
     private let displayID: CGDirectDisplayID
     private let displayFrame: CGRect
@@ -161,7 +158,10 @@ final class ScrollingCapture {
         savedCursor = Displays.axMouseLocation
         CGWarpMouseCursorPosition(axCenter)
         defer { if let c = savedCursor { CGWarpMouseCursorPosition(c) } }
-        let step = localRect.height * Self.stepFraction
+        let speed = ShotPrefs.scrollSpeed
+        let step = localRect.height * ScrollSpeed.stepFraction(speed)
+        let settle = ScrollSpeed.settleMilliseconds(speed)
+        let maxHeight = ShotPrefs.scrollMaxHeight
 
         if ShotPrefs.scrollFromTop {
             setStatus(L("Torno all'inizio della pagina…"))
@@ -175,13 +175,13 @@ final class ScrollingCapture {
             }
         }
 
-        guard running, var last = await settledCapture(after: nil) else { return }
+        guard running, var last = await settledCapture(after: nil, settle: settle) else { return }
         await add(last)
         var misses = 0
         while running, !Task.isCancelled {
             setStatus(L("Scorrimento automatico… %d px", stitcher.totalHeight))
             await AutoScroller.scroll(points: -step, at: axCenter)
-            guard running, let frame = await settledCapture(after: last) else { break }
+            guard running, let frame = await settledCapture(after: last, settle: settle) else { break }
             if await Self.same(frame, last) { break }            // nothing moved: bottom of the page
             let before = stitcher.totalHeight
             await add(frame)
@@ -191,18 +191,18 @@ final class ScrollingCapture {
             } else {
                 misses = 0
             }
-            if stitcher.totalHeight >= Self.maxHeight { break }
+            if stitcher.totalHeight >= maxHeight { break }
             last = frame
         }
         running = false
     }
 
     /// Captures until two consecutive frames match (smooth scrolling and lazy loading have settled), max ~0.9 s.
-    private func settledCapture(after previous: CGImage?) async -> CGImage? {
-        try? await Task.sleep(for: .milliseconds(150))
+    private func settledCapture(after previous: CGImage?, settle: Int) async -> CGImage? {
+        try? await Task.sleep(for: .milliseconds(settle))
         guard var a = await capture() else { return nil }
         for _ in 0..<6 {
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(for: .milliseconds(max(60, settle - 40)))
             guard let b = await capture() else { return a }
             if await Self.same(a, b) { return b }
             a = b

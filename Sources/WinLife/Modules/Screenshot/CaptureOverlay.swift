@@ -336,6 +336,10 @@ final class OverlayView: NSView {
                                            imageSize: CGSize(width: shot.image.width, height: shot.image.height))
             lines.append("\(Int(p.width)) × \(Int(p.height)) px")
         }
+        guard ShotPrefs.showMagnifier else {
+            label(lines.joined(separator: "   "), at: CGPoint(x: c.x + 16, y: c.y + 16), centered: false)
+            return
+        }
         if let hex = Magnifier.hex(of: shot.image, x: px.x, y: px.y) { lines.append(hex) }
         Magnifier.draw(image: shot.image, pixel: px, cursor: c, viewBounds: bounds, lines: lines)
     }

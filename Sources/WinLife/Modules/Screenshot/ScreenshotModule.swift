@@ -20,6 +20,7 @@ final class ScreenshotModule: WinLifeModule {
     private weak var previousApp: NSRunningApplication?
 
     func start() {
+        ShotSettingsMigration.migrate(.standard)
         running = true
         registerHotkeys()
         ShotStatus.shared.refreshSystem()
@@ -35,6 +36,7 @@ final class ScreenshotModule: WinLifeModule {
         CaptureOverlay.cancelActive()
         EditorWindowController.closeAll()
         PinWindow.closeAll()
+        ShotThumbnail.closeAll()
         busy = false
     }
 
@@ -130,6 +132,15 @@ final class ScreenshotModule: WinLifeModule {
                 guard let s = shots.first else { return }
                 deliver(s.image, scale: s.scale)
 
+            case .area where ShotPrefs.classicSelector:
+                // Classic selector: live screen (no freeze), then capture just the selected region.
+                guard case .liveRegion(let id, _, let rect) = await pick(.live(pickWindowOnClick: false)) else {
+                    restoreFocus(); return
+                }
+                lastArea = (id, rect)
+                let img = try await ScreenCapture.captureRegion(display: id, rect: rect)
+                deliver(img, scale: ShotGeometry.scale(imagePixels: img.width, points: rect.width), area: true)
+
             case .area:
                 let t0 = Date()
                 let shots = try await ScreenCapture.captureDisplays(frames: frames)
@@ -137,7 +148,7 @@ final class ScreenshotModule: WinLifeModule {
                 switch await pick(.area, shots: shots) {
                 case .region(let s, let px, let pt):
                     lastArea = (s.displayID, pt)
-                    if let crop = s.image.cropping(to: px) { deliver(crop, scale: s.scale) }
+                    if let crop = s.image.cropping(to: px) { deliver(crop, scale: s.scale, area: true) }
                 case .fullDisplay(let s):
                     deliver(s.image, scale: s.scale)
                 default:
@@ -147,7 +158,7 @@ final class ScreenshotModule: WinLifeModule {
             case .repeatArea:
                 guard let last = lastArea else { return }
                 let img = try await ScreenCapture.captureRegion(display: last.display, rect: last.rect)
-                deliver(img, scale: ShotGeometry.scale(imagePixels: img.width, points: last.rect.width))
+                deliver(img, scale: ShotGeometry.scale(imagePixels: img.width, points: last.rect.width), area: true)
 
             case .anyWindow:
                 guard case .window(let w) = await pick(.window) else { restoreFocus(); return }
@@ -193,7 +204,8 @@ final class ScreenshotModule: WinLifeModule {
     }
 
     private func captureWindow(_ w: WindowInfo) async throws {
-        let (img, scale) = try await ScreenCapture.captureWindow(id: w.id, includeShadow: ShotPrefs.includeShadow)
+        let (img, scale) = try await ScreenCapture.captureWindow(id: w.id, background: ShotPrefs.windowBackground,
+                                                                 color: ShotPrefs.windowBackgroundColor)
         deliver(img, scale: scale)
     }
 
@@ -231,24 +243,29 @@ final class ScreenshotModule: WinLifeModule {
     }
 
     /// Applies the "after capture" preference.
-    /// Auto-save / auto-copy, then the "after capture" preference.
-    private func deliver(_ image: CGImage, scale: CGFloat) {
+    /// "Dopo lo screenshot": Salva / Copia, then Mostra (editor, or the floating thumbnail for area captures).
+    private func deliver(_ image: CGImage, scale: CGFloat, area: Bool = false) {
         ShotOutput.playShutter()
-        let after = ShotPrefs.afterCapture
-        let url = ShotPrefs.autoSave || after == .saveOnly ? ShotOutput.saveToFolder(image, scale: scale) : nil
-        if ShotPrefs.autoCopy || after == .copyOnly { ShotOutput.copy(image, scale: scale) }
-        switch after {
-        case .openEditor:
-            previousApp = nil
-            EditorWindowController.show(image: image, scale: scale, fileURL: url)
-        case .copyOnly, .saveOnly:
-            if let url {
-                HUD.shared.success(L("Salvato in %@", url.deletingLastPathComponent().lastPathComponent), urls: [url])
+        let url = ShotPrefs.autoSave ? ShotOutput.saveToFolder(image, scale: scale) : nil
+        if ShotPrefs.autoCopy { ShotOutput.copy(image, scale: scale) }
+        if ShotPrefs.showAfter {
+            if area && ShotPrefs.areaThumbnail {
+                ShotThumbnail.show(image: image, scale: scale, fileURL: url)
+                restoreFocus()
             } else {
-                HUD.shared.success(L("Screenshot copiato"), urls: [])
+                previousApp = nil
+                EditorWindowController.show(image: image, scale: scale, fileURL: url)
             }
-            restoreFocus()
+            return
         }
+        if let url {
+            HUD.shared.success(L("Salvato in %@", url.deletingLastPathComponent().lastPathComponent), urls: [url])
+        } else if ShotPrefs.autoCopy {
+            HUD.shared.success(L("Screenshot copiato"), urls: [])
+        } else {
+            HUD.shared.failure(L("Nessuna azione dopo lo screenshot: attiva Mostra, Copia o Salva nelle impostazioni"))
+        }
+        restoreFocus()
     }
 
     private func restoreFocus() {
