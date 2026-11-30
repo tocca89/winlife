@@ -184,7 +184,25 @@ final class ClipboardModule: WinLifeModule {
             HUD.shared.success(L("Copiato negli appunti"), urls: [])
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { Self.synthesizePaste() }
+        guard let target = previousApp?.processIdentifier else {
+            HUD.shared.success(L("Copiato negli appunti"), urls: [])
+            return
+        }
+        Self.pasteWhenFrontmost(target, attemptsLeft: 10)
+    }
+
+    /// Sends ⌘V only once the app the user came from is really frontmost again (checked every 0.1 s, up to 1 s):
+    /// otherwise the item (maybe a secret) could be pasted into whatever app took the focus meanwhile.
+    private static func pasteWhenFrontmost(_ pid: pid_t, attemptsLeft: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                synthesizePaste()
+            } else if attemptsLeft > 0 {
+                pasteWhenFrontmost(pid, attemptsLeft: attemptsLeft - 1)
+            } else {
+                HUD.shared.success(L("Copiato negli appunti"), urls: [])
+            }
+        }
     }
 
     private static func synthesizePaste() {
