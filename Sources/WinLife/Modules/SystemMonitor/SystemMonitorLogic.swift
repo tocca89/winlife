@@ -88,12 +88,15 @@ nonisolated enum MonitorFormat {
 
 /// Raw system reads (cheap Mach calls).
 nonisolated enum SystemSampler {
+    /// Each `mach_host_self()` call adds a send right that is never released: get it once.
+    private static let host = mach_host_self()
+
     static func cpuTicks() -> CPUTicks? {
         var info = host_cpu_load_info()
         var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
         let r = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count)
+                host_statistics(host, HOST_CPU_LOAD_INFO, $0, &count)
             }
         }
         guard r == KERN_SUCCESS else { return nil }
@@ -107,7 +110,7 @@ nonisolated enum SystemSampler {
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
         let r = withUnsafeMutablePointer(to: &stats) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+                host_statistics64(host, HOST_VM_INFO64, $0, &count)
             }
         }
         guard r == KERN_SUCCESS else { return nil }
