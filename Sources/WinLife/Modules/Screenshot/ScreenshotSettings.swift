@@ -284,7 +284,9 @@ struct ScreenshotSettingsView: View {
         Section {
             LabeledContent(L("Altezza massima scorrimento")) {
                 HStack(spacing: 4) {
-                    TextField("", value: $scrollMax, format: .number)
+                    TextField("px", value: $scrollMax, format: .number.grouping(.automatic))
+                        .textFieldStyle(.roundedBorder)
+                        .labelsHidden()
                         .multilineTextAlignment(.trailing)
                         .frame(width: 90)
                     Text("px").foregroundStyle(.secondary)
