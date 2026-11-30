@@ -159,13 +159,16 @@ final class TrueCloseModule: WinLifeModule {
         checks[pid] = nil
         guard let w = watches[pid], let app = NSRunningApplication(processIdentifier: pid) else { return }
         let excluded = Self.excluded
-        var count = AXWindowCount.count(ofPID: pid)
-        // Accessibility only lists windows on the current Space: an app whose other windows live on another
-        // Space would look empty. Off-screen windows that belong to a Space are such windows; off-screen windows
-        // on no Space are just kept hidden by the app (Notes, Chrome…) and must not block the quit.
-        let otherSpace = count == 0 && WindowSpaces.hasWindowOnOtherSpace(pid: pid)
-        if otherSpace { count = nil }
-        Log.write("trueClose: \(app.bundleIdentifier ?? String(pid)) finestre AX=\(count.map(String.init) ?? "?") altraScrivania=\(otherSpace) standard=\(w.hadStandardWindow)")
+        let windows = AXWindowCount.windows(ofPID: pid)
+        // A window counts only if the user can get back to it: on screen, minimized, or on another Space.
+        // Apps often keep closed windows alive but hidden (Chrome even exposes one to Accessibility; Notes keeps
+        // them in the window server): those are off-screen and on no Space, and must not block the quit.
+        // Accessibility only lists the current Space, hence the separate other-Space check.
+        let minimized = windows?.contains { $0.isMinimized } ?? false
+        let onScreen = (windows?.isEmpty == false) && WindowSpaces.hasOnScreenWindow(pid: pid)
+        let otherSpace = WindowSpaces.hasWindowOnOtherSpace(pid: pid)
+        let count: Int? = windows.map { _ in (minimized || onScreen || otherSpace) ? 1 : 0 }
+        Log.write("trueClose: \(app.bundleIdentifier ?? String(pid)) AX=\(windows.map { String($0.count) } ?? "?") visibili=\(onScreen) ridotte=\(minimized) altraScrivania=\(otherSpace) standard=\(w.hadStandardWindow)")
         guard TrueCloseLogic.shouldQuit(windowCount: count, hadStandardWindow: w.hadStandardWindow, bundleID: app.bundleIdentifier,
                                         excluded: excluded, isHidden: app.isHidden, isTerminated: app.isTerminated,
                                         ownBundleID: Bundle.main.bundleIdentifier) else { return }
@@ -193,13 +196,16 @@ nonisolated private func trueCloseCallback(_ observer: AXObserver, _ element: AX
     }
 }
 
-/// Counts an app's windows. nil when Accessibility doesn't answer (never treat that as "no windows").
+/// An app's AX windows. nil when Accessibility doesn't answer (never treat that as "no windows").
 enum AXWindowCount {
-    static func count(ofPID pid: pid_t) -> Int? {
+    static func windows(ofPID pid: pid_t) -> [AXWindow]? {
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), AXAttr.windows as CFString, &ref) == .success,
               let list = ref as? [AnyObject] else { return nil }
-        return list.count
+        return list.compactMap { obj in
+            guard CFGetTypeID(obj) == AXUIElementGetTypeID() else { return nil }
+            return AXWindow(obj as! AXUIElement) // type checked on the line above
+        }
     }
 }
 

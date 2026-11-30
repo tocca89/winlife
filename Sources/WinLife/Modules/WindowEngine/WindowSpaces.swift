@@ -23,6 +23,17 @@ nonisolated enum WindowSpaces {
         return list?.map(\.intValue) ?? []
     }
 
+    /// True when `pid` has a normal, reasonably sized window currently on screen (any display).
+    static func hasOnScreenWindow(pid: pid_t) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return true } // can't tell: assume there is one
+        return list.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+            return (b["Width"] ?? 0) >= 100 && (b["Height"] ?? 0) >= 100 && (w[kCGWindowAlpha as String] as? Double ?? 1) > 0
+        }
+    }
+
     /// True when `pid` has a normal, reasonably sized window that is not on screen but lives on some Space,
     /// i.e. a window on another desktop.
     static func hasWindowOnOtherSpace(pid: pid_t) -> Bool {
