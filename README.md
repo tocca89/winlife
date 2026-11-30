@@ -10,7 +10,7 @@ Plan and module list: [`../winlife-plan-v2.md`](../winlife-plan-v2.md). Code rul
 | 0 | Skeleton from Rondo, Swift 6, modules, permissions, hot keys, Settings, signing | ✅ |
 | 1 | System Monitor, Clipboard + Color Picker (Window Snap and Always on Top removed) | ✅ (panels still to test by hand) |
 | 2 | Alt-Tab + Dock Preview, Screenshot, True Close/Minimize + Cut & Paste | ✅ (GUI still to test by hand) |
-| 3 | Battery Manager + helper | — |
+| 3 | Battery Manager (native macOS limit + SMC helper for discharge/LED), Caffeinate | ✅ verified live on M4 / macOS 27.2 |
 | 4 | Translations, polish, DMG | — |
 
 Active modules: File Converter (Rondo), System Monitor (Stats), Clipboard (Maccy), Color Picker (System Color Picker). `Modules/WindowEngine/` holds the Accessibility window helpers for Phase 2.
