@@ -1,0 +1,255 @@
+import AppKit
+import ApplicationServices
+import SwiftUI
+
+/// Quits an app when its last window is closed, like Windows (modeled on Swift Quit).
+/// One AXObserver per regular app: `AXWindowCreated` on the app element, `AXUIElementDestroyed` on each window.
+final class TrueCloseModule: WinLifeModule {
+    let id = "trueClose"
+    var title: String { L("Chiudi davvero") }
+    let symbol = "xmark.square"
+    var summary: String { L("Chiudendo l'ultima finestra di un'app, l'app si chiude (come su Windows).") }
+    let inspiredBy = "Swift Quit"
+    let permissions: [Permission] = [.accessibility]
+
+    static let excludedKey = "trueClose.excluded"
+    static let delayKey = "trueClose.delay"
+    static let defaultDelay = 0.3
+    static var defaultExcludedRaw: String { TrueCloseLogic.defaultExcluded.joined(separator: "\n") }
+
+    /// Read by the C callback (which only has a pid in its refcon). Set in start(), cleared in stop().
+    static weak var current: TrueCloseModule?
+
+    final class AppWatch {
+        let pid: pid_t
+        var observer: AXObserver?
+        var hadStandardWindow = false
+        var retries = 0
+        init(pid: pid_t) { self.pid = pid }
+    }
+
+    private var watches: [pid_t: AppWatch] = [:]
+    private var checks: [pid_t: DispatchWorkItem] = [:]
+    private var queue: [NSRunningApplication] = []
+    private var pumping = false
+    private var generation = 0
+    private var observers: [NSObjectProtocol] = []
+    private(set) var lastExternalApp: NSRunningApplication?
+
+    // MARK: Lifecycle
+
+    func start() {
+        guard Self.current == nil else { return }
+        Self.current = self
+        generation += 1
+        let ws = NSWorkspace.shared.notificationCenter
+        observers.append(ws.addMainObserver(forName: NSWorkspace.didLaunchApplicationNotification) { [weak self] n in
+            if let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { self?.enqueue([app]) }
+        })
+        observers.append(ws.addMainObserver(forName: NSWorkspace.didTerminateApplicationNotification) { [weak self] n in
+            if let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication { self?.detach(app.processIdentifier) }
+        })
+        observers.append(ws.addMainObserver(forName: NSWorkspace.didActivateApplicationNotification) { [weak self] n in
+            guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
+            self?.lastExternalApp = app
+        })
+        enqueue(NSWorkspace.shared.runningApplications)
+    }
+
+    func stop() {
+        guard Self.current === self else { return }
+        Self.current = nil
+        generation += 1
+        queue.removeAll()
+        pumping = false
+        for o in observers { NSWorkspace.shared.notificationCenter.removeObserver(o) }
+        observers.removeAll()
+        for w in checks.values { w.cancel() }
+        checks.removeAll()
+        for pid in Array(watches.keys) { detach(pid) }
+    }
+
+    func settingsView() -> AnyView {
+        AnyView(TrueCloseSettingsView(frontmostBundleID: { [weak self] in self?.lastExternalApp?.bundleIdentifier }))
+    }
+
+    // MARK: Attaching observers (one app per run-loop turn: an unresponsive app can cost up to the 0.5 s AX timeout)
+
+    private func enqueue(_ apps: [NSRunningApplication]) {
+        let own = ProcessInfo.processInfo.processIdentifier
+        queue.append(contentsOf: apps.filter { $0.activationPolicy == .regular && $0.processIdentifier != own && watches[$0.processIdentifier] == nil })
+        guard !pumping else { return }
+        pumping = true
+        pump(generation)
+    }
+
+    private func pump(_ gen: Int) {
+        guard gen == generation else { return }
+        guard !queue.isEmpty else { pumping = false; return }
+        let app = queue.removeFirst()
+        if !app.isTerminated { attach(app) }
+        DispatchQueue.main.async { [weak self] in self?.pump(gen) }
+    }
+
+    private func attach(_ app: NSRunningApplication) {
+        let pid = app.processIdentifier
+        guard watches[pid] == nil else { return }
+        var obs: AXObserver?
+        guard AXObserverCreate(pid, trueCloseCallback, &obs) == .success, let obs else { return }
+        // The source goes on the main run loop, so the callback runs on the main thread.
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(obs), .commonModes)
+        let w = AppWatch(pid: pid)
+        w.observer = obs
+        watches[pid] = w
+        register(w)
+    }
+
+    private func register(_ w: AppWatch) {
+        guard watches[w.pid] === w, let obs = w.observer else { return }
+        let appEl = AXUIElementCreateApplication(w.pid)
+        let r = AXObserverAddNotification(obs, appEl, "AXWindowCreated" as CFString, Self.refcon(w.pid))
+        if r == .cannotComplete, w.retries < 5 {
+            // Just launched, the app doesn't answer Accessibility yet: try again shortly.
+            w.retries += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.register(w) }
+            return
+        }
+        for win in AXWindow.windows(ofPID: w.pid) { watch(win.element, of: w) }
+    }
+
+    private func watch(_ element: AXUIElement, of w: AppWatch) {
+        guard let obs = w.observer else { return }
+        if AXWindow(element).isStandard { w.hadStandardWindow = true }
+        AXObserverAddNotification(obs, element, "AXUIElementDestroyed" as CFString, Self.refcon(w.pid))
+    }
+
+    private func detach(_ pid: pid_t) {
+        checks.removeValue(forKey: pid)?.cancel()
+        guard let w = watches.removeValue(forKey: pid) else { return }
+        if let obs = w.observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(obs), .commonModes) }
+        w.observer = nil
+    }
+
+    static func refcon(_ pid: pid_t) -> UnsafeMutableRawPointer? { UnsafeMutableRawPointer(bitPattern: Int(pid)) }
+
+    // MARK: Events
+
+    fileprivate func handle(pid: pid_t, notification: String, element: AXUIElement) {
+        guard let w = watches[pid] else { return }
+        switch notification {
+        case "AXWindowCreated":
+            watch(element, of: w)
+        case "AXUIElementDestroyed":
+            scheduleCheck(pid)
+        default: break
+        }
+    }
+
+    private func scheduleCheck(_ pid: pid_t) {
+        checks[pid]?.cancel()
+        let raw = UserDefaults.standard.object(forKey: Self.delayKey) as? Double ?? Self.defaultDelay
+        let delay = min(5, max(0, raw))
+        let work = DispatchWorkItem { [weak self] in self?.evaluate(pid) }
+        checks[pid] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func evaluate(_ pid: pid_t) {
+        checks[pid] = nil
+        guard let w = watches[pid], let app = NSRunningApplication(processIdentifier: pid) else { return }
+        let excluded = Self.excluded
+        let count = AXWindowCount.count(ofPID: pid)
+        guard TrueCloseLogic.shouldQuit(windowCount: count, hadStandardWindow: w.hadStandardWindow, bundleID: app.bundleIdentifier,
+                                        excluded: excluded, isHidden: app.isHidden, isTerminated: app.isTerminated,
+                                        ownBundleID: Bundle.main.bundleIdentifier) else { return }
+        w.hadStandardWindow = false // asked once; a new standard window re-arms it
+        Log.write("trueClose: chiudo \(app.bundleIdentifier ?? String(pid))")
+        app.terminate() // polite quit: apps with unsaved documents show their own save prompt
+    }
+
+    static var excluded: [String] {
+        TrueCloseLogic.parse(UserDefaults.standard.string(forKey: excludedKey) ?? defaultExcludedRaw)
+    }
+}
+
+/// AXObserver callback. Documented to run on the run loop the observer's source was added to: that is the main run loop
+/// (see `attach`), so `assumeIsolated` is valid. `nonisolated` because a C function pointer can't be main-actor isolated.
+nonisolated private func trueCloseCallback(_ observer: AXObserver, _ element: AXUIElement, _ notification: CFString,
+                                           _ refcon: UnsafeMutableRawPointer?) {
+    guard let refcon else { return }
+    let pid = pid_t(Int(bitPattern: refcon))
+    let name = notification as String
+    // Same thread (main run loop), so handing the non-Sendable AXUIElement into the main-actor closure is safe.
+    nonisolated(unsafe) let element = element
+    MainActor.assumeIsolated {
+        TrueCloseModule.current?.handle(pid: pid, notification: name, element: element)
+    }
+}
+
+/// Counts an app's windows. nil when Accessibility doesn't answer (never treat that as "no windows").
+enum AXWindowCount {
+    static func count(ofPID pid: pid_t) -> Int? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), AXAttr.windows as CFString, &ref) == .success,
+              let list = ref as? [AnyObject] else { return nil }
+        return list.count
+    }
+}
+
+// MARK: - Settings
+
+struct TrueCloseSettingsView: View {
+    var frontmostBundleID: () -> String?
+
+    @AppStorage(TrueCloseModule.excludedKey) private var excludedRaw = TrueCloseModule.defaultExcludedRaw
+    @AppStorage(TrueCloseModule.delayKey) private var delay = TrueCloseModule.defaultDelay
+
+    var body: some View {
+        Section(L("Ritardo")) {
+            HStack {
+                Text(L("Chiudi solo dopo %@ secondi", String(format: "%.1f", delay)))
+                Slider(value: $delay, in: 0...5, step: 0.1)
+            }
+        }
+        Section(L("App escluse")) {
+            ForEach(TrueCloseLogic.parse(excludedRaw), id: \.self) { bid in
+                HStack {
+                    Text(bid).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    if TrueCloseLogic.alwaysExcluded.contains(bid) {
+                        Image(systemName: "lock").foregroundStyle(.secondary)
+                    } else {
+                        Button { remove(bid) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain)
+                    }
+                }
+            }
+            HStack {
+                Button(L("Aggiungi app in primo piano")) { if let b = frontmostBundleID() { add(b) } }
+                Button(L("Scegli app…")) { chooseApp() }
+            }
+            Text(L("Queste app restano aperte anche senza finestre. Finder non viene mai chiuso. Le app con documenti non salvati chiedono comunque se salvare."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section(L("Permessi")) {
+            PermissionRows(permissions: [.accessibility])
+        }
+    }
+
+    private func add(_ bid: String) {
+        var ids = TrueCloseLogic.parse(excludedRaw)
+        if !ids.contains(bid) { ids.append(bid) }
+        excludedRaw = ids.joined(separator: "\n")
+    }
+
+    private func remove(_ bid: String) {
+        excludedRaw = TrueCloseLogic.parse(excludedRaw).filter { $0 != bid }.joined(separator: "\n")
+    }
+
+    private func chooseApp() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.application]
+        p.directoryURL = URL(fileURLWithPath: "/Applications")
+        if p.runModal() == .OK, let u = p.url, let b = Bundle(url: u)?.bundleIdentifier { add(b) }
+    }
+}

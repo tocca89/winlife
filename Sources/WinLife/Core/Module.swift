@@ -45,6 +45,9 @@ final class ModuleRegistry {
         SystemMonitorModule(),
         ClipboardModule(),
         ColorPickerModule(),
+        TrueCloseModule(),
+        TrueMinimizeModule(),
+        FinderCutModule(),
     ]
 
     /// Modules currently running.
