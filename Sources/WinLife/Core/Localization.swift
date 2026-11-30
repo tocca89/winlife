@@ -63,6 +63,17 @@ nonisolated private let translations: [String: [String]] = [
     "Sfondo scrivania": ["Wallpaper", "Fondo de escritorio", "Fond d'écran", "Schreibtischhintergrund", "Papel de parede"],
     "Trasparente": ["Transparent", "Transparente", "Transparent", "Transparent", "Transparente"],
     "Velocità scorrimento": ["Scrolling speed", "Velocidad de desplazamiento", "Vitesse de défilement", "Scrollgeschwindigkeit", "Velocidade da rolagem"],
+    // XML
+    "XML non valido: %@": ["Invalid XML: %@", "XML no válido: %@", "XML non valide : %@", "Ungültiges XML: %@", "XML inválido: %@"],
+    "XML vuoto": ["Empty XML", "XML vacío", "XML vide", "Leeres XML", "XML vazio"],
+    "L'XML non contiene un elenco di record da mettere in tabella": ["The XML has no list of records to turn into a table", "El XML no contiene una lista de registros para convertir en tabla", "Le XML ne contient pas de liste d'enregistrements à mettre en tableau", "Das XML enthält keine Liste von Datensätzen für eine Tabelle", "O XML não contém uma lista de registros para virar tabela"],
+    "Formatta": ["Format", "Formatear", "Formater", "Formatieren", "Formatar"],
+    "formattato": ["formatted", "formateado", "formaté", "formatiert", "formatado"],
+    "Minifica": ["Minify", "Minificar", "Minifier", "Minimieren", "Minificar"],
+    "minificato": ["minified", "minificado", "minifié", "minimiert", "minificado"],
+    "Valida": ["Validate", "Validar", "Valider", "Prüfen", "Validar"],
+    "XML ben formato": ["Well-formed XML", "XML bien formado", "XML bien formé", "Wohlgeformtes XML", "XML bem formado"],
+    "Validazione XML": ["XML Validation", "Validación XML", "Validation XML", "XML-Prüfung", "Validação de XML"],
     // Battery + Caffeinate
     "%@ è in esecuzione: WinLife non invia comandi.": ["%@ is running: WinLife is not sending commands.", "%@ está en ejecución: WinLife no envía comandos.", "%@ est en cours d'exécution : WinLife n'envoie pas de commandes.", "%@ läuft: WinLife sendet keine Befehle.", "%@ está em execução: o WinLife não envia comandos."],
     "%@ è in esecuzione: conflitto ignorato.": ["%@ is running: conflict ignored.", "%@ está en ejecución: conflicto ignorado.", "%@ est en cours d'exécution : conflit ignoré.", "%@ läuft: Konflikt ignoriert.", "%@ está em execução: conflito ignorado."],

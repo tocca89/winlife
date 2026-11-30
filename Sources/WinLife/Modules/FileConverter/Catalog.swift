@@ -90,6 +90,7 @@ nonisolated enum Catalog {
         case .pdf: return DocOps.pdfConvertItems()
         case .document: return DocOps.docConvertItems()
         case .table: return TextOps.tableItems()
+        case .xml: return XMLOps.convertItems()
         case .subtitle: return TextOps.subtitleItems()
         case .archive: return ArchiveOps.convertItems()
         case .folder: return [ArchiveOps.zipItem, ArchiveOps.tarItem]
@@ -105,6 +106,7 @@ nonisolated enum Catalog {
         case .video: items = MediaOps.videoToolItems()
         case .audio: items = MediaOps.audioToolItems()
         case .document, .table, .subtitle: items = [TextOps.wordCountItem]
+        case .xml: items = XMLOps.toolItems()
         default: items = []
         }
         items += ffmpegOffer(urls)
