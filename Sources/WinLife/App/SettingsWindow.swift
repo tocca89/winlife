@@ -195,9 +195,6 @@ private struct ModulePage: View {
                     Section { PermissionRows(permissions: module.permissions) }
                 }
                 module.settingsView()
-                Section {
-                    LabeledContent(L("Ispirato a")) { Text(module.inspiredBy).foregroundStyle(.secondary) }
-                }
             }
             .formStyle(.columns)
         }
