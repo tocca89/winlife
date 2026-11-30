@@ -37,6 +37,15 @@ nonisolated func L(_ key: String, _ args: CVarArg...) -> String {
 
 // en, es, fr, de, pt
 nonisolated private let translations: [String: [String]] = [
+    // Settings tabs
+    "Monitor": ["Monitor", "Monitor", "Moniteur", "Monitor", "Monitor"],
+    "Appunti": ["Clipboard", "Portapapeles", "Presse-papiers", "Zwischenablage", "Transferência"],
+    "Colori": ["Colors", "Colores", "Couleurs", "Farben", "Cores"],
+    "Dock": ["Dock", "Dock", "Dock", "Dock", "Dock"],
+    "Catture": ["Captures", "Capturas", "Captures", "Aufnahmen", "Capturas"],
+    "Attivo": ["On", "Activo", "Activé", "Aktiv", "Ativo"],
+    "In attesa di permesso": ["Waiting for permission", "Esperando permiso", "En attente d'autorisation", "Wartet auf Berechtigung", "Aguardando permissão"],
+    "Spento": ["Off", "Desactivado", "Désactivé", "Aus", "Desligado"],
     // Editor round 3
     "%d × %d px · Invio per ritagliare": ["%d × %d px · Return to crop", "%d × %d px · Intro para recortar", "%d × %d px · Entrée pour recadrer", "%d × %d px · Return zum Zuschneiden", "%d × %d px · Return para recortar"],
     "Cerco dati personali…": ["Looking for personal data…", "Buscando datos personales…", "Recherche de données personnelles…", "Suche nach persönlichen Daten…", "Procurando dados pessoais…"],

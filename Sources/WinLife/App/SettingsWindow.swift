@@ -2,54 +2,98 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
-/// Settings: "General" plus one page per module, each with its own on/off switch.
-final class SettingsWindow {
+/// Settings window in the classic macOS preferences style (like Shottr): a toolbar of icon tabs at the top
+/// (General + one tab per module, Liquid Glass on macOS 26+) and the selected page below.
+final class SettingsWindow: NSObject, NSToolbarDelegate {
     static let shared = SettingsWindow()
 
     @Observable final class Model {
-        var selection: String? = SettingsWindow.generalID
+        var selection: String = SettingsWindow.generalID
     }
 
     static let generalID = "general"
     private let model = Model()
     private var window: NSWindow?
+    private var toolbar: NSToolbar?
+
+    /// Short tab labels (the toolbar has room for ~8 characters per tab).
+    private static let shortTitles: [String: String] = [
+        "fileConverter": "Converti", "systemMonitor": "Monitor", "clipboard": "Appunti", "colorPicker": "Colori",
+        "trueClose": "Chiudi", "finderCut": "Taglia", "altTab": "Alt-Tab", "dockPreview": "Dock", "screenshot": "Catture",
+    ]
+
+    private var tabIDs: [String] { [Self.generalID] + ModuleRegistry.shared.all.map(\.id) }
 
     func show(module id: String? = nil) {
-        if let id { model.selection = id }
-        window = WindowPresenter.present(window, title: L("Impostazioni di WinLife"), view: SettingsRoot(model: model),
-                                         style: [.titled, .closable, .resizable, .miniaturizable])
-        window?.setContentSize(NSSize(width: 780, height: 600))
-        window?.minSize = NSSize(width: 680, height: 460)
+        if let id, tabIDs.contains(id) { model.selection = id }
+        if window == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsRoot(model: model)))
+            w.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            w.isReleasedWhenClosed = false
+            let tb = NSToolbar(identifier: "WinLifeSettings")
+            tb.delegate = self
+            tb.displayMode = .iconAndLabel
+            tb.allowsUserCustomization = false
+            w.toolbar = tb
+            w.toolbarStyle = .preference
+            w.setContentSize(NSSize(width: 720, height: 600))
+            w.minSize = NSSize(width: 640, height: 420)
+            w.center()
+            toolbar = tb
+            window = w
+        }
+        toolbar?.selectedItemIdentifier = NSToolbarItem.Identifier(model.selection)
+        updateTitle()
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func updateTitle() {
+        let id = model.selection
+        window?.title = id == Self.generalID ? L("Generale") : (ModuleRegistry.shared.module(id)?.title ?? L("Impostazioni di WinLife"))
+    }
+
+    @objc private func selectTab(_ sender: NSToolbarItem) {
+        model.selection = sender.itemIdentifier.rawValue
+        updateTitle()
+    }
+
+    // MARK: NSToolbarDelegate
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { tabIDs.map { .init($0) } }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { tabIDs.map { .init($0) } }
+    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { tabIDs.map { .init($0) } }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        let item = NSToolbarItem(itemIdentifier: id)
+        if id.rawValue == Self.generalID {
+            item.label = L("Generale")
+            item.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        } else if let m = ModuleRegistry.shared.module(id.rawValue) {
+            item.label = L(Self.shortTitles[m.id] ?? m.title)
+            item.toolTip = m.title
+            item.image = NSImage(systemSymbolName: m.symbol, accessibilityDescription: m.title)
+        }
+        item.target = self
+        item.action = #selector(selectTab(_:))
+        return item
     }
 }
 
 private struct SettingsRoot: View {
-    @Bindable var model: SettingsWindow.Model
+    var model: SettingsWindow.Model
     private let registry = ModuleRegistry.shared
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $model.selection) {
-                Label(L("Generale"), systemImage: "gearshape").tag(SettingsWindow.generalID)
-                Section(L("Moduli")) {
-                    ForEach(registry.all, id: \.id) { m in
-                        HStack {
-                            Label(m.title, systemImage: m.symbol)
-                            Spacer()
-                            StatusDot(state: ModuleState(m))
-                        }
-                        .tag(m.id)
-                    }
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 220)
-        } detail: {
-            if let id = model.selection, let m = registry.module(id) {
+        Group {
+            if let m = registry.module(model.selection) {
                 ModulePage(module: m)
             } else {
                 GeneralPage()
             }
         }
+        .frame(minWidth: 620, minHeight: 400)
     }
 }
 
@@ -65,12 +109,18 @@ enum ModuleState {
     }
 }
 
-private struct StatusDot: View {
+/// "Attivo" / "In attesa di permesso" / "Spento" capsule next to the module name.
+private struct StatusBadge: View {
     let state: ModuleState
     var body: some View {
-        Circle()
-            .fill(state == .on ? Color.green : state == .waiting ? Color.orange : Color.secondary.opacity(0.35))
-            .frame(width: 7, height: 7)
+        let (text, color): (String, Color) = switch state {
+        case .on: (L("Attivo"), .green)
+        case .waiting: (L("In attesa di permesso"), .orange)
+        case .off: (L("Spento"), .secondary)
+        }
+        Text(text).font(.caption.weight(.medium)).foregroundStyle(color)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(Capsule().fill(color.opacity(0.14)))
     }
 }
 
@@ -89,7 +139,10 @@ private struct ModulePage: View {
                         .frame(width: 44, height: 44)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.15)))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(module.title).font(.title2.weight(.semibold))
+                        HStack(spacing: 8) {
+                            Text(module.title).font(.title2.weight(.semibold))
+                            StatusBadge(state: ModuleState(module))
+                        }
                         Text(module.summary).foregroundStyle(.secondary)
                         Text(L("Ispirato a %@", module.inspiredBy)).font(.caption).foregroundStyle(.tertiary)
                     }
@@ -143,7 +196,7 @@ struct PermissionRows: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1.5))
                 guard let self else { return }
-                if NSApp.windows.contains(where: { $0.isVisible && $0.title == L("Impostazioni di WinLife") }) { self.tick += 1 }
+                if NSApp.windows.contains(where: { $0.isVisible && $0.toolbar?.identifier == "WinLifeSettings" }) { self.tick += 1 }
             }
         }
     }
