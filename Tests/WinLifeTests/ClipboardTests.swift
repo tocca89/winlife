@@ -58,3 +58,14 @@ import Foundation
     #expect(FileManager.default.fileExists(atPath: url.appendingPathExtension("bak").path))
     #expect(!FileManager.default.fileExists(atPath: url.path))
 }
+
+@Test func searchIgnoresCaseAndDiacriticsAndPutsPinnedFirst() {
+    var a = ClipItem(text: "Caffè Nero"), b = ClipItem(text: "tè verde"), c = ClipItem(text: "CAFFE freddo")
+    c.pinned = true
+    a.pinned = false; b.pinned = false
+    let r = ClipSearch.filter([a, b, c], query: "caffe")
+    #expect(r.map(\.text) == ["CAFFE freddo", "Caffè Nero"])
+    #expect(ClipSearch.filter([a, b, c], query: "  ").map(\.text) == ["CAFFE freddo", "Caffè Nero", "tè verde"])
+    #expect(ClipSearch.filter([a, b, c], query: "TÈ").map(\.text) == ["tè verde"])
+    #expect(ClipSearch.filter([a, b, c], query: "zzz").isEmpty)
+}

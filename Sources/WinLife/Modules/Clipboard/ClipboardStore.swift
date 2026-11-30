@@ -32,6 +32,17 @@ nonisolated enum ClipFilter {
     }
 }
 
+/// Live search used by the panel and the menu bar popover: case- and diacritic-insensitive,
+/// pinned items first (relative order otherwise preserved).
+nonisolated enum ClipSearch {
+    static func filter(_ items: [ClipItem], query: String) -> [ClipItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matched = q.isEmpty ? items
+            : items.filter { $0.text.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        return matched.filter(\.pinned) + matched.filter { !$0.pinned }
+    }
+}
+
 /// The history: newest first. Pure value type, no I/O.
 nonisolated struct ClipHistory: Codable, Equatable, Sendable {
     var items: [ClipItem] = []

@@ -13,17 +13,39 @@ final class ColorPickerModule: WinLifeModule {
 
     static let hotKey = KeyCombo(kVK_ANSI_C, [.control, .shift], "C")
 
+    static let showIconKey = "colorPicker.showStatusItem"
+    static var showStatusItem: Bool { UserDefaults.standard.object(forKey: showIconKey) as? Bool ?? true }
+
     private var window: NSWindow?
+    private var statusItem: PopoverStatusItem?
+    private var defaultsObserver: NSObjectProtocol?
 
     func start() {
         let err = HotkeyManager.shared.register(id: "colorPicker.pick", owner: id, title: L("Preleva colore"),
                                                 combo: Self.hotKey) { ColorPickerModel.shared.pick(copy: true) }
         if err != nil { HUD.shared.failure(L("Scorciatoia %@ già in uso", Self.hotKey.display)) }
+        if statusItem == nil {
+            let host = NSHostingController(rootView: ColorPickerWindowView(
+                model: .shared, pickAction: { [weak self] in self?.pickFromPopover() },
+                openSettings: { [weak self] in self?.statusItem?.close(); SettingsWindow.shared.show(module: "colorPicker") }))
+            statusItem = PopoverStatusItem(symbol: "eyedropper", label: L("Selettore colore"),
+                                           size: NSSize(width: 360, height: 560), content: host)
+        }
+        syncStatusItem()
+        defaultsObserver = NotificationCenter.default.addMainObserver(forName: UserDefaults.didChangeNotification) { [weak self] _ in
+            self?.syncStatusItem()
+        }
+        ColorPickerModel.shared.onChange = { [weak self] in self?.updateDot() }
     }
 
     func stop() {
         HotkeyManager.shared.unregisterAll(owner: id)
+        if let o = defaultsObserver { NotificationCenter.default.removeObserver(o) }
+        defaultsObserver = nil
+        ColorPickerModel.shared.onChange = nil
         ColorPickerModel.shared.cancel()
+        statusItem?.remove()
+        statusItem = nil
         window?.close()
         window = nil
     }
@@ -37,8 +59,34 @@ final class ColorPickerModule: WinLifeModule {
 
     func settingsView() -> AnyView { AnyView(ColorPickerSettingsView()) }
 
+    /// Opens the popover under the menu bar icon; with the icon turned off, the same view opens in a window.
     func openWindow() {
-        window = WindowPresenter.present(window, title: L("Color Picker"), view: ColorPickerWindowView(model: .shared))
+        if let s = statusItem, s.isInstalled {
+            s.show()
+        } else {
+            window = WindowPresenter.present(window, title: L("Color Picker"), view: ColorPickerWindowView(
+                model: .shared, pickAction: { ColorPickerModel.shared.pick(copy: false) },
+                openSettings: { SettingsWindow.shared.show(module: "colorPicker") }))
+        }
+    }
+
+    private func syncStatusItem() {
+        guard let s = statusItem else { return }
+        let want = Self.showStatusItem
+        if want, !s.isInstalled { s.install(); updateDot() } else if !want, s.isInstalled { s.remove() }
+    }
+
+    private func updateDot() {
+        let c = ColorPickerModel.shared.current
+        statusItem?.setDot(c.map { NSColor(srgbRed: $0.r, green: $0.g, blue: $0.b, alpha: 1) })
+    }
+
+    /// The popover closes during the pick and reopens with the result.
+    private func pickFromPopover() {
+        statusItem?.close()
+        ColorPickerModel.shared.pick(copy: false) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self?.statusItem?.show() }
+        }
     }
 }
 
@@ -52,6 +100,8 @@ final class ColorPickerModule: WinLifeModule {
     static let historyLimit = 30
 
     var current: ColorValue?
+    @ObservationIgnored var onChange: (() -> Void)?
+    @ObservationIgnored private var completion: (() -> Void)?
     private(set) var history: [String] = UserDefaults.standard.stringArray(forKey: ColorPickerModel.historyKey) ?? []
 
     /// Kept alive for the whole pick: a local would be deallocated and the callback would never fire.
@@ -65,8 +115,9 @@ final class ColorPickerModule: WinLifeModule {
 
     func text(_ format: ColorFormat, for c: ColorValue) -> String { c.string(format, uppercaseHex: uppercaseHex) }
 
-    func pick(copy: Bool) {
+    func pick(copy: Bool, completion: (() -> Void)? = nil) {
         guard sampler == nil else { return }
+        self.completion = completion
         copyAfterPick = copy
         let s = NSColorSampler()
         sampler = s
@@ -78,6 +129,9 @@ final class ColorPickerModule: WinLifeModule {
 
     private func finish(_ color: NSColor?) {
         sampler = nil
+        let done = completion
+        completion = nil
+        defer { done?() }
         guard let srgb = color?.usingColorSpace(.sRGB) else { return }
         let value = ColorValue(r: srgb.redComponent, g: srgb.greenComponent, b: srgb.blueComponent)
         select(value)
@@ -88,11 +142,17 @@ final class ColorPickerModule: WinLifeModule {
 
     func select(_ c: ColorValue, addToHistory: Bool = true) {
         current = c
+        onChange?()
         guard addToHistory else { return }
         let hex = c.hex(uppercase: true)
         history.removeAll { $0 == hex }
         history.insert(hex, at: 0)
         if history.count > Self.historyLimit { history.removeLast(history.count - Self.historyLimit) }
+        UserDefaults.standard.set(history, forKey: Self.historyKey)
+    }
+
+    func remove(_ hex: String) {
+        history.removeAll { $0 == hex }
         UserDefaults.standard.set(history, forKey: Self.historyKey)
     }
 
@@ -109,23 +169,31 @@ final class ColorPickerModule: WinLifeModule {
     }
 }
 
-// MARK: - Window
+// MARK: - Popover / window content
 
 struct ColorPickerWindowView: View {
     var model: ColorPickerModel
+    var pickAction: () -> Void
+    var openSettings: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: 12)
                     .fill(model.current.map { Color(red: $0.r, green: $0.g, blue: $0.b) } ?? Color.secondary.opacity(0.15))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.15)))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.15)))
                     .frame(width: 96, height: 96)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(model.current.map { model.text(.hex, for: $0) } ?? L("Nessun colore"))
                         .font(.system(.title2, design: .monospaced))
-                    Button(L("Scegli colore")) { model.pick(copy: false) }
-                        .keyboardShortcut(.defaultAction)
+                    Text(model.current.map { model.text(.rgb, for: $0) } ?? L("Preleva un colore dallo schermo"))
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button(L("Preleva colore"), action: pickAction)
+                            .keyboardShortcut(.defaultAction)
+                        ColorPicker(L("Regola"), selection: adjustBinding, supportsOpacity: false)
+                            .labelsHidden().help(L("Regola il colore a mano"))
+                    }
                 }
             }
             if let c = model.current {
@@ -134,7 +202,7 @@ struct ColorPickerWindowView: View {
                         let t = model.text(f, for: c)
                         HStack {
                             Text(f.title).frame(width: 64, alignment: .leading).foregroundStyle(.secondary)
-                            Text(t).font(.system(.body, design: .monospaced)).textSelection(.enabled).lineLimit(1)
+                            Text(t).font(.system(.caption, design: .monospaced)).textSelection(.enabled).lineLimit(1)
                             Spacer()
                             Button { model.copy(t) } label: { Image(systemName: "doc.on.doc") }
                                 .buttonStyle(.borderless).help(L("Copia"))
@@ -143,7 +211,12 @@ struct ColorPickerWindowView: View {
                 }
             }
             Divider()
-            Text(L("Cronologia")).font(.headline)
+            HStack {
+                Text(L("Cronologia")).font(.headline)
+                Spacer()
+                Button(action: openSettings) { Image(systemName: "gearshape") }
+                    .buttonStyle(.borderless).help(L("Impostazioni"))
+            }
             if model.history.isEmpty {
                 Text(L("I colori scelti compariranno qui.")).font(.caption).foregroundStyle(.secondary)
             } else {
@@ -156,13 +229,27 @@ struct ColorPickerWindowView: View {
                                 .frame(width: 28, height: 28)
                                 .help(hex)
                                 .onTapGesture { model.select(c, addToHistory: false) }
+                                .contextMenu {
+                                    Button(L("Copia hex")) { model.copy(hex) }
+                                    Button(L("Elimina"), role: .destructive) { model.remove(hex) }
+                                }
                         }
                     }
                 }
             }
+            Spacer(minLength: 0)
         }
-        .padding(20)
-        .frame(width: 400)
+        .padding(16)
+        .frame(width: 360)
+    }
+
+    private var adjustBinding: Binding<Color> {
+        Binding {
+            model.current.map { Color(red: $0.r, green: $0.g, blue: $0.b) } ?? .gray
+        } set: { new in
+            guard let c = NSColor(new).usingColorSpace(.sRGB) else { return }
+            model.select(ColorValue(r: c.redComponent, g: c.greenComponent, b: c.blueComponent), addToHistory: false)
+        }
     }
 }
 
@@ -171,8 +258,14 @@ struct ColorPickerWindowView: View {
 struct ColorPickerSettingsView: View {
     @AppStorage(ColorPickerModel.formatKey) private var format = ColorFormat.hex.rawValue
     @AppStorage(ColorPickerModel.uppercaseKey) private var uppercase = true
+    @AppStorage(ColorPickerModule.showIconKey) private var showIcon = true
 
     var body: some View {
+        Section(L("Barra dei menu")) {
+            Toggle(L("Mostra icona nella barra dei menu"), isOn: $showIcon)
+            Text(L("Con l'icona spenta restano la scorciatoia e il menu di WinLife. Sui MacBook con notch le icone possono sparire quando la barra dei menu è piena."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
         Section(L("Scorciatoia")) {
             Picker(L("Formato copiato"), selection: $format) {
                 ForEach(ColorFormat.allCases) { f in Text(f.title).tag(f.rawValue) }

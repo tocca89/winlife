@@ -18,6 +18,9 @@ final class ClipboardModule: WinLifeModule {
     private var lastChangeCount = NSPasteboard.general.changeCount
     private var saveWork: DispatchWorkItem?
     private var panel: ClipboardPanelController?
+    private var statusItem: PopoverStatusItem?
+    private let popoverModel = ClipboardPanelModel()
+    private var defaultsObserver: NSObjectProtocol?
     private var appObserver: NSObjectProtocol?
     /// Last app that was frontmost and is not WinLife (for "add frontmost app" in Settings).
     private(set) var lastExternalApp: NSRunningApplication?
@@ -32,6 +35,10 @@ final class ClipboardModule: WinLifeModule {
                   app.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
             self?.lastExternalApp = app
         }
+        setUpStatusItem()
+        defaultsObserver = NotificationCenter.default.addMainObserver(forName: UserDefaults.didChangeNotification) { [weak self] _ in
+            self?.syncStatusItem()
+        }
         let err = HotkeyManager.shared.register(id: "clipboard.show", owner: id, title: L("Mostra cronologia appunti"),
                                                 combo: Self.hotKey) { [weak self] in self?.togglePanel() }
         if err != nil { HUD.shared.failure(L("Scorciatoia %@ già in uso", Self.hotKey.display)) }
@@ -43,6 +50,10 @@ final class ClipboardModule: WinLifeModule {
         if let o = appObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
         appObserver = nil
         HotkeyManager.shared.unregisterAll(owner: id)
+        if let o = defaultsObserver { NotificationCenter.default.removeObserver(o) }
+        defaultsObserver = nil
+        statusItem?.remove()
+        statusItem = nil
         panel?.close()
         panel = nil
         flushSave()
@@ -77,17 +88,46 @@ final class ClipboardModule: WinLifeModule {
         if let r = rtf, r.count > 1_000_000 { rtf = nil }
         history.add(text: text, rtf: rtf, sourceApp: front, maxItems: ClipboardPrefs.maxItems)
         scheduleSave()
+        refreshUI()
     }
 
     // MARK: Mutations (used by the panel)
 
-    func togglePin(_ id: UUID) { history.togglePin(id); scheduleSave() }
-    func delete(_ id: UUID) { history.delete(id); scheduleSave() }
+    func togglePin(_ id: UUID) { history.togglePin(id); scheduleSave(); refreshUI() }
+    func delete(_ id: UUID) { history.delete(id); scheduleSave(); refreshUI() }
+
+    private func refreshUI() {
+        panel?.reload()
+        if statusItem?.isShown == true { popoverModel.reload() }
+    }
+
+    // MARK: Menu bar icon + popover
+
+    private func setUpStatusItem() {
+        if statusItem == nil {
+            popoverModel.module = self
+            popoverModel.previousApp = { [weak self] in self?.statusItem?.previousApp }
+            popoverModel.closeUI = { [weak self] in self?.statusItem?.close() }
+            let host = NSHostingController(rootView: ClipboardListView(model: popoverModel))
+            let s = PopoverStatusItem(symbol: "doc.on.clipboard", label: L("Cronologia appunti"),
+                                      size: NSSize(width: 360, height: 440), content: host)
+            s.onWillShow = { [weak self] in self?.popoverModel.reset() }
+            s.keyHandler = { [weak self] e in self?.popoverModel.handleKey(e) ?? false }
+            statusItem = s
+        }
+        syncStatusItem()
+    }
+
+    private func syncStatusItem() {
+        guard let s = statusItem else { return }
+        let want = ClipboardPrefs.showStatusItem
+        if want, !s.isInstalled { s.install() } else if !want, s.isInstalled { s.remove() }
+    }
 
     func clearHistory() {
         history.clearUnpinned()
         flushSave()
-        panel?.reload()
+        refreshUI()
     }
 
     // MARK: Persistence (debounced)
@@ -118,7 +158,7 @@ final class ClipboardModule: WinLifeModule {
 
     /// Puts the item on the pasteboard, closes the panel, re-activates the previous app and pastes with ⌘V
     /// when Accessibility is granted; otherwise the item is just copied.
-    func paste(_ item: ClipItem, previousApp: NSRunningApplication?) {
+    private func putOnPasteboard(_ item: ClipItem) {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(item.text, forType: .string)
@@ -126,14 +166,25 @@ final class ClipboardModule: WinLifeModule {
         lastChangeCount = pb.changeCount
         history.add(text: item.text, rtf: item.rtf, sourceApp: item.sourceApp, maxItems: ClipboardPrefs.maxItems)
         scheduleSave()
+    }
+
+    /// "Copia" from a row menu: just the pasteboard, no paste.
+    func copyOnly(_ item: ClipItem) {
+        putOnPasteboard(item)
+        HUD.shared.success(L("Copiato negli appunti"), urls: [])
+    }
+
+    func paste(_ item: ClipItem, previousApp: NSRunningApplication?) {
+        putOnPasteboard(item)
         panel?.close()
         panel = nil
+        statusItem?.close()
         previousApp?.activate()
         guard Permission.accessibility.isGranted else {
             HUD.shared.success(L("Copiato negli appunti"), urls: [])
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { Self.synthesizePaste() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { Self.synthesizePaste() }
     }
 
     private static func synthesizePaste() {
@@ -151,6 +202,7 @@ final class ClipboardModule: WinLifeModule {
 
 enum ClipboardPrefs {
     static let maxItemsKey = "clipboard.maxItems"
+    static let showIconKey = "clipboard.showStatusItem"
     static let excludedKey = "clipboard.excluded"
     static let defaultMaxItems = 200
     static let maxTextLength = 200_000
@@ -160,6 +212,8 @@ enum ClipboardPrefs {
         let v = UserDefaults.standard.integer(forKey: maxItemsKey)
         return v > 0 ? v : defaultMaxItems
     }
+
+    static var showStatusItem: Bool { UserDefaults.standard.object(forKey: showIconKey) as? Bool ?? true }
 
     static var excluded: [String] {
         let raw = UserDefaults.standard.string(forKey: excludedKey) ?? defaultExcludedRaw
@@ -178,9 +232,15 @@ struct ClipboardSettingsView: View {
     var frontmostBundleID: () -> String?
 
     @AppStorage(ClipboardPrefs.maxItemsKey) private var maxItems = ClipboardPrefs.defaultMaxItems
+    @AppStorage(ClipboardPrefs.showIconKey) private var showIcon = true
     @AppStorage(ClipboardPrefs.excludedKey) private var excludedRaw = ClipboardPrefs.defaultExcludedRaw
 
     var body: some View {
+        Section(L("Barra dei menu")) {
+            Toggle(L("Mostra icona nella barra dei menu"), isOn: $showIcon)
+            Text(L("Con l'icona spenta restano la scorciatoia e il menu di WinLife. Sui MacBook con notch le icone possono sparire quando la barra dei menu è piena."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
         Section(L("Cronologia")) {
             Stepper(value: $maxItems, in: 20...2000, step: 50) {
                 Text(L("Elementi massimi: %d", maxItems))
