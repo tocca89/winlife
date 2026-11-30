@@ -24,9 +24,16 @@ final class HelperClient {
         switch service.status {
         case .enabled: .enabled
         case .requiresApproval: .requiresApproval
-        case .notFound: .notFound
+        // macOS also answers .notFound for a daemon that simply hasn't been registered yet: only report
+        // "missing" when the plist really isn't in the app bundle.
+        case .notFound: Self.plistInBundle ? .notRegistered : .notFound
         default: .notRegistered
         }
+    }
+
+    private static var plistInBundle: Bool {
+        FileManager.default.fileExists(atPath: Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Library/LaunchDaemons/\(HelperConstants.plistName)").path)
     }
 
     /// Registers the daemon. macOS then asks the user to allow it in System Settings › Login Items.
