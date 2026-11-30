@@ -17,6 +17,10 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     var onChange: (() -> Void)?
     /// Readout for the status bar (measurements, eyedropper, zoom).
     var onStatus: ((String) -> Void)?
+    /// Pixel under the cursor (image pixel coordinates and its sRGB color), nil when outside.
+    var onHover: ((ColorValue?) -> Void)?
+    /// Tab: copy the hovered pixel's color.
+    var onTab: (() -> Void)?
 
     private var inProgress: Annotation?
     private var selectedID: UUID?
@@ -67,6 +71,13 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         changed()
     }
 
+    /// Applies a document change (one undo step) and refreshes.
+    func mutateDocument(_ body: (inout AnnotationDocument) -> Void) {
+        endTextEditing()
+        body(&doc)
+        changed()
+    }
+
     func flattened() -> CGImage? {
         endTextEditing()
         return renderer.flatten(doc)
@@ -83,12 +94,11 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.interpolationQuality = pixelsPerScreenPoint < 1 ? .none : .high
         AnnotationRenderer.drawUpright(renderer.base, in: bounds, ctx: ctx)
-        for a in doc.annotations {
-            if a.id == selectedID, moveDelta != .zero { renderer.draw(a.moved(by: moveDelta), in: ctx) } else { renderer.draw(a, in: ctx) }
-        }
+        var list = doc.annotations.map { $0.id == selectedID && moveDelta != .zero ? $0.moved(by: moveDelta) : $0 }
         if let a = inProgress {
-            if a.kind == .pixelate || a.kind == .blur { dashed(a.bounds, ctx) } else { renderer.draw(a, in: ctx) }
+            if a.kind == .pixelate || a.kind == .blur || a.kind == .erase { dashed(a.bounds, ctx) } else { list.append(a) }
         }
+        renderer.drawAll(list, in: ctx)
         if let id = selectedID, let a = doc.annotations.first(where: { $0.id == id }) {
             dashed(a.moved(by: moveDelta).bounds.insetBy(dx: -4 * pixelsPerScreenPoint, dy: -4 * pixelsPerScreenPoint), ctx)
         }
@@ -189,14 +199,25 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard tool == .eyedropper else { return }
-        hover = point(event)
-        needsDisplay = true
+        let p = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(p), let bmp = bitmap else { mouseExited(with: event); return }
+        hover = p
+        let px = ShotGeometry.pixelIndex(fromPoint: p, scale: 1, width: bmp.width, height: bmp.height)
+        onHover?(bmp.color(px.x, px.y))
+        if tool == .eyedropper { needsDisplay = true }
     }
 
     override func mouseExited(with event: NSEvent) {
         hover = nil
-        needsDisplay = true
+        onHover?(nil)
+        if tool == .eyedropper { needsDisplay = true }
+    }
+
+    /// Color of the pixel under the cursor.
+    var hoveredColor: ColorValue? {
+        guard let p = hover, let bmp = bitmap else { return nil }
+        let px = ShotGeometry.pixelIndex(fromPoint: p, scale: 1, width: bmp.width, height: bmp.height)
+        return bmp.color(px.x, px.y)
     }
 
     // MARK: Mouse
@@ -218,7 +239,7 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             selectedID = hit?.id
             moveStart = hit == nil ? nil : p
             moveDelta = .zero
-        case .arrow, .line, .rectangle, .ellipse, .highlighter, .pixelate, .blur:
+        case .arrow, .line, .rectangle, .ellipse, .highlighter, .pixelate, .blur, .spotlight, .erase:
             let kind: Annotation.Kind = switch tool {
             case .arrow: .arrow
             case .line: .line
@@ -226,6 +247,8 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
             case .ellipse: .ellipse
             case .highlighter: .highlighter
             case .pixelate: .pixelate
+            case .spotlight: .spotlight
+            case .erase: .erase
             default: .blur
             }
             inProgress = Annotation(kind: kind, points: [p, p], color: tool == .highlighter && color == .red ? .yellow : color,
@@ -345,6 +368,9 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         case 51, 117: // Delete, Forward delete
             deleteSelection()
             return
+        case 48: // Tab
+            onTab?()
+            return
         case 53: // Esc
             selectedID = nil; measureLine = nil; span = nil; needsDisplay = true
             return
@@ -355,7 +381,8 @@ final class EditorCanvas: NSView, NSTextFieldDelegate {
         }
         let map: [Character: EditorTool] = ["v": .select, "a": .arrow, "l": .line, "r": .rectangle, "o": .ellipse,
                                             "f": .freehand, "t": .text, "n": .marker, "h": .highlighter, "p": .pixelate,
-                                            "b": .blur, "c": .crop, "m": .measure, "i": .eyedropper]
+                                            "b": .blur, "c": .crop, "m": .measure, "i": .eyedropper, "s": .spotlight,
+                                            "e": .erase]
         if let t = map[ch] { tool = t; onChange?() } else { super.keyDown(with: event) }
     }
 

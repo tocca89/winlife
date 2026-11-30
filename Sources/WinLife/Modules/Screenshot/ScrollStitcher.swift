@@ -97,6 +97,23 @@ nonisolated enum ScrollStitch {
 
     /// Downscale factor so the coarse comparison works on ~160 px wide frames.
     static func factor(forWidth w: Int) -> Int { max(1, w / 160) }
+
+    /// Small grayscale copy for quick comparisons.
+    static func thumbnail(_ img: CGImage) -> GrayBitmap? {
+        let f = factor(forWidth: img.width)
+        return GrayBitmap(image: img, width: max(1, img.width / f), height: max(1, img.height / f))
+    }
+
+    /// True when two thumbnails show the same content in place (mean difference below `threshold`).
+    static func same(_ a: GrayBitmap, _ b: GrayBitmap, threshold: Double = 1.5) -> Bool {
+        a.width == b.width && a.height == b.height && score(prev: a, next: b, offset: 0) < threshold
+    }
+
+    /// Whether two frames of the same region are (nearly) identical: content stopped moving.
+    static func framesMatch(_ a: CGImage, _ b: CGImage) -> Bool {
+        guard a.width == b.width, a.height == b.height, let ta = thumbnail(a), let tb = thumbnail(b) else { return false }
+        return same(ta, tb)
+    }
 }
 
 /// Incremental state of a scrolling capture: keeps the first frame plus the new bottom strip of each frame.

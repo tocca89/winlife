@@ -1,16 +1,22 @@
 import AppKit
 
-/// Full-screen overlays (one borderless window per display) for picking what to capture.
+/// Full-screen overlays (one borderless, non-activating panel per display) for picking what to capture.
 /// - `.area`: shows the frozen screens, crosshair + magnifier, drag to select.
+/// - `.live`: no freeze (instant): dims the live screens, drag to select; optionally a click picks a window.
 /// - `.window`: live screens, highlights the window under the cursor, click to pick it.
+///
+/// The panels are `.nonactivatingPanel`: they get keyboard focus (Esc, Space, Return) without activating
+/// WinLife, so the overlay can always be dismissed and the frontmost app keeps its focus.
 final class CaptureOverlay {
-    enum Mode { case area, window }
+    enum Mode: Equatable { case area, live(pickWindowOnClick: Bool), window }
 
     enum Result {
         /// Region of a frozen display. `pixelRect` in the display image's pixels, `pointRect` in display-local
         /// points (top-left origin).
         case region(DisplayShot, pixelRect: CGRect, pointRect: CGRect)
         case fullDisplay(DisplayShot)
+        /// Region of a live display (to be captured now), display-local points.
+        case liveRegion(displayID: CGDirectDisplayID, frame: CGRect, pointRect: CGRect)
         case window(WindowInfo)
         case cancelled
     }
@@ -20,7 +26,7 @@ final class CaptureOverlay {
     let mode: Mode
     private let completion: (Result) -> Void
     private var windows: [OverlayWindow] = []
-    private var monitor: Any?
+    private var monitors: [Any] = []
     private var candidateWindows: [WindowInfo] = []
 
     // Drag state (view-local points of the view where the drag started).
@@ -31,13 +37,22 @@ final class CaptureOverlay {
     private var spaceDown = false
     private(set) var hoveredWindow: WindowInfo?
 
+    var isLive: Bool { if case .live = mode { true } else { false } }
+    var picksWindows: Bool {
+        switch mode {
+        case .window: true
+        case .live(let pick): pick
+        case .area: false
+        }
+    }
+
     var selection: CGRect? {
         guard let v = dragView else { return nil }
         return ShotGeometry.selection(from: anchor, to: tip, clampedTo: v.bounds)
     }
 
     /// Starts an overlay; only one can be active.
-    static func begin(mode: Mode, shots: [DisplayShot], completion: @escaping (Result) -> Void) {
+    static func begin(mode: Mode, shots: [DisplayShot] = [], completion: @escaping (Result) -> Void) {
         current?.finish(.cancelled)
         let o = CaptureOverlay(mode: mode, completion: completion)
         current = o
@@ -53,14 +68,15 @@ final class CaptureOverlay {
     }
 
     private func show(shots: [DisplayShot]) {
-        if mode == .window {
+        if picksWindows {
             candidateWindows = WindowList.onScreen().filter { $0.pid != getpid() }
         }
         for screen in NSScreen.screens {
             let id = ScreenCapture.displayID(of: screen)
             let shot = shots.first { $0.displayID == id }
             if mode == .area && shot == nil { continue }
-            let w = OverlayWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let w = OverlayWindow(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
+                                  backing: .buffered, defer: false)
             w.level = .screenSaver
             w.isOpaque = mode == .area
             w.backgroundColor = mode == .area ? .black : .clear
@@ -68,28 +84,36 @@ final class CaptureOverlay {
             w.ignoresMouseEvents = false
             w.acceptsMouseMovedEvents = true
             w.isReleasedWhenClosed = false
+            w.hidesOnDeactivate = false
+            w.becomesKeyOnlyIfNeeded = false
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             w.overlay = self
             let v = OverlayView(frame: CGRect(origin: .zero, size: screen.frame.size))
             v.shot = shot
+            v.displayID = id ?? 0
+            v.screenFrame = screen.frame
             v.overlay = self
             w.contentView = v
             w.setFrame(screen.frame, display: false)
             windows.append(w)
         }
-        NSApp.activate(ignoringOtherApps: true)
         for w in windows { w.orderFrontRegardless() }
         (windows.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? windows.first)?.makeKey()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] e in
+        // Local + global monitors: mouse-moved events reach us whether or not WinLife is active
+        // (global mouse monitors need no permission).
+        if let m = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved], handler: { [weak self] e in
             self?.mouseMoved()
             return e
-        }
+        }) { monitors.append(m) }
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved], handler: { [weak self] _ in
+            self?.mouseMoved()
+        }) { monitors.append(m) }
         mouseMoved()
     }
 
     func finish(_ r: Result) {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
+        for m in monitors { NSEvent.removeMonitor(m) }
+        monitors.removeAll()
         for w in windows { w.orderOut(nil); w.overlay = nil }
         windows.removeAll()
         if Self.current === self { Self.current = nil }
@@ -101,7 +125,7 @@ final class CaptureOverlay {
     private func mouseMoved() {
         let m = NSEvent.mouseLocation
         if let w = windows.first(where: { NSMouseInRect(m, $0.frame, false) }), !w.isKeyWindow { w.makeKey() }
-        if mode == .window {
+        if picksWindows, dragView == nil {
             let ax = Displays.axPoint(fromCocoa: m)
             hoveredWindow = candidateWindows.first { $0.frame.contains(ax) }
         }
@@ -109,42 +133,57 @@ final class CaptureOverlay {
     }
 
     func mouseDown(in v: OverlayView, at p: CGPoint) {
-        switch mode {
-        case .window:
-            if let w = hoveredWindow { finish(.window(w)) }
-        case .area:
-            dragView = v
-            anchor = p; tip = p; lastDrag = p
-            v.needsDisplay = true
+        if mode == .window {
+            if let w = hoveredWindow { finish(.window(w)) } else { finish(.cancelled) }
+            return
         }
+        dragView = v
+        anchor = p; tip = p; lastDrag = p
+        v.needsDisplay = true
     }
 
     func mouseDragged(in v: OverlayView, at p: CGPoint) {
-        guard mode == .area, let dv = dragView else { return }
-        // Drags keep going to the view where they started; convert if the cursor left its display.
-        let lp = v === dv ? p : dv.convert(dv.window?.mouseLocationOutsideOfEventStream ?? p, from: nil)
+        guard mode != .window, let dv = dragView else { return }
         if spaceDown, let sel = selection {
-            let moved = ShotGeometry.move(sel, by: CGVector(dx: lp.x - lastDrag.x, dy: lp.y - lastDrag.y), within: dv.bounds)
+            let moved = ShotGeometry.move(sel, by: CGVector(dx: p.x - lastDrag.x, dy: p.y - lastDrag.y), within: dv.bounds)
             let d = CGVector(dx: moved.minX - sel.minX, dy: moved.minY - sel.minY)
             anchor = CGPoint(x: anchor.x + d.dx, y: anchor.y + d.dy)
             tip = CGPoint(x: tip.x + d.dx, y: tip.y + d.dy)
         } else {
-            tip = lp
+            tip = p
         }
-        lastDrag = lp
+        lastDrag = p
         for w in windows { w.contentView?.needsDisplay = true }
     }
 
     func mouseUp(in v: OverlayView) {
-        guard mode == .area, let dv = dragView, let shot = dv.shot, let sel = selection else { return }
-        guard sel.width >= 3, sel.height >= 3 else {
+        guard mode != .window, let dv = dragView, let sel = selection else { return }
+        if sel.width < 3 || sel.height < 3 {
             dragView = nil
+            // A click (no drag) in scrolling mode picks the window under the cursor.
+            if picksWindows, let w = hoveredWindow, let r = localRect(of: w, in: dv) {
+                finish(.liveRegion(displayID: dv.displayID, frame: dv.screenFrame, pointRect: r))
+                return
+            }
             dv.needsDisplay = true
             return
         }
-        let px = ShotGeometry.pixelRect(fromPoints: sel, scale: shot.scale,
-                                        imageSize: CGSize(width: shot.image.width, height: shot.image.height))
-        finish(.region(shot, pixelRect: px, pointRect: sel))
+        if isLive {
+            finish(.liveRegion(displayID: dv.displayID, frame: dv.screenFrame, pointRect: sel))
+        } else if let shot = dv.shot {
+            let px = ShotGeometry.pixelRect(fromPoints: sel, scale: shot.scale,
+                                            imageSize: CGSize(width: shot.image.width, height: shot.image.height))
+            finish(.region(shot, pixelRect: px, pointRect: sel))
+        }
+    }
+
+    /// Window frame in a view's display-local points, clipped to that display.
+    func localRect(of w: WindowInfo, in v: OverlayView) -> CGRect? {
+        let cocoa = Displays.cocoaRect(fromAX: w.frame)
+        let f = v.screenFrame
+        let local = CGRect(x: cocoa.minX - f.minX, y: f.maxY - cocoa.maxY, width: cocoa.width, height: cocoa.height)
+            .intersection(v.bounds)
+        return local.isNull || local.width < 3 || local.height < 3 ? nil : local
     }
 
     /// Returns true when handled.
@@ -155,10 +194,12 @@ final class CaptureOverlay {
         case 49: // Space
             if !e.isARepeat { spaceDown = true }
         case 36, 76: // Return / Enter: full screen under the cursor
-            guard mode == .area else { return true }
+            guard mode != .window else { return true }
             let m = NSEvent.mouseLocation
-            if let v = windows.first(where: { NSMouseInRect(m, $0.frame, false) })?.contentView as? OverlayView,
-               let shot = v.shot {
+            guard let v = windows.first(where: { NSMouseInRect(m, $0.frame, false) })?.contentView as? OverlayView else { return true }
+            if isLive {
+                finish(.liveRegion(displayID: v.displayID, frame: v.screenFrame, pointRect: v.bounds))
+            } else if let shot = v.shot {
                 finish(.fullDisplay(shot))
             }
         default:
@@ -177,16 +218,17 @@ final class CaptureOverlay {
 
 // MARK: - Window
 
-final class OverlayWindow: NSWindow {
+final class OverlayWindow: NSPanel {
     weak var overlay: CaptureOverlay?
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
 
     override func keyDown(with event: NSEvent) {
         if overlay?.keyDown(event) != true { super.keyDown(with: event) }
     }
 
     override func keyUp(with event: NSEvent) { overlay?.keyUp(event) }
+
+    override func cancelOperation(_ sender: Any?) { overlay?.finish(.cancelled) }
 
     override func rightMouseDown(with event: NSEvent) { overlay?.finish(.cancelled) }
 }
@@ -195,6 +237,8 @@ final class OverlayWindow: NSWindow {
 
 final class OverlayView: NSView {
     var shot: DisplayShot?
+    var displayID: CGDirectDisplayID = 0
+    var screenFrame: CGRect = .zero
     weak var overlay: CaptureOverlay?
 
     override var isFlipped: Bool { true }
@@ -213,7 +257,7 @@ final class OverlayView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext, let overlay else { return }
         switch overlay.mode {
         case .window: drawWindowMode(ctx, overlay)
-        case .area: drawAreaMode(ctx, overlay)
+        case .area, .live: drawSelectionMode(ctx, overlay)
         }
     }
 
@@ -229,12 +273,15 @@ final class OverlayView: NSView {
         // Nearly transparent fill so the window receives clicks everywhere.
         ctx.setFillColor(CGColor(gray: 0, alpha: 0.02))
         ctx.fill(bounds)
+        drawHoveredWindow(ctx, overlay)
+    }
+
+    private func drawHoveredWindow(_ ctx: CGContext, _ overlay: CaptureOverlay) {
         guard let hw = overlay.hoveredWindow, let win = window else { return }
-        let cocoa = Displays.cocoaRect(fromAX: hw.frame)
-        let r = convert(win.convertFromScreen(cocoa), from: nil)
+        let r = convert(win.convertFromScreen(Displays.cocoaRect(fromAX: hw.frame)), from: nil)
         guard r.intersects(bounds) else { return }
         let accent = NSColor.controlAccentColor
-        ctx.setFillColor(accent.withAlphaComponent(0.25).cgColor)
+        ctx.setFillColor(accent.withAlphaComponent(0.22).cgColor)
         ctx.fill(r)
         ctx.setStrokeColor(accent.cgColor)
         ctx.setLineWidth(3)
@@ -243,13 +290,16 @@ final class OverlayView: NSView {
         label(name, at: CGPoint(x: r.midX, y: r.midY), centered: true)
     }
 
-    private func drawAreaMode(_ ctx: CGContext, _ overlay: CaptureOverlay) {
-        guard let shot else { return }
-        AnnotationRenderer.drawUpright(shot.image, in: bounds, ctx: ctx)
+    private func drawSelectionMode(_ ctx: CGContext, _ overlay: CaptureOverlay) {
+        if let shot {
+            AnnotationRenderer.drawUpright(shot.image, in: bounds, ctx: ctx)
+        } else {
+            ctx.clear(bounds)
+        }
         let sel = overlay.dragView === self ? overlay.selection : nil
         // Dim everything except the selection.
         ctx.saveGState()
-        ctx.setFillColor(CGColor(gray: 0, alpha: 0.3))
+        ctx.setFillColor(CGColor(gray: 0, alpha: shot == nil ? 0.2 : 0.3))
         if let sel {
             ctx.addRect(bounds); ctx.addRect(sel)
             ctx.fillPath(using: .evenOdd)
@@ -260,6 +310,7 @@ final class OverlayView: NSView {
             ctx.fill(bounds)
         }
         ctx.restoreGState()
+        if sel == nil, overlay.picksWindows { drawHoveredWindow(ctx, overlay) }
 
         guard let c = cursorInView else { return }
         // Crosshair lines across the display.
@@ -271,6 +322,13 @@ final class OverlayView: NSView {
         ctx.strokePath()
         ctx.restoreGState()
 
+        guard let shot else {
+            // Live mode: no pixels to magnify, just the readout.
+            var t = "\(Int(c.x)), \(Int(c.y))"
+            if let sel { t += "   \(Int(sel.width)) × \(Int(sel.height)) pt" }
+            label(t, at: CGPoint(x: c.x + 16, y: c.y + 16), centered: false)
+            return
+        }
         let px = ShotGeometry.pixelIndex(fromPoint: c, scale: shot.scale, width: shot.image.width, height: shot.image.height)
         var lines = ["\(Int(c.x)), \(Int(c.y)) pt · \(px.x), \(px.y) px"]
         if let sel {
@@ -284,7 +342,7 @@ final class OverlayView: NSView {
 
     private func label(_ s: String, at p: CGPoint, centered: Bool) {
         guard !s.isEmpty else { return }
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12, weight: .semibold),
                                                     .foregroundColor: NSColor.white]
         let size = (s as NSString).size(withAttributes: attrs)
         let o = centered ? CGPoint(x: p.x - size.width / 2, y: p.y - size.height / 2) : p

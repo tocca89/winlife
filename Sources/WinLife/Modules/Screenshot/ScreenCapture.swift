@@ -33,28 +33,41 @@ nonisolated enum ScreenCapture {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDirectDisplayID($0.uint32Value) }
     }
 
-    /// Captures the given displays (all when `only` is nil) at their native pixel resolution.
+    /// Captures the given displays (all when `only` is nil) at their native pixel resolution, in parallel.
     @concurrent static func captureDisplays(frames: [CGDirectDisplayID: CGRect], only: CGDirectDisplayID? = nil,
                                             excludingOwnWindows: Bool = false) async throws -> [DisplayShot] {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let ownApp = content.applications.filter { $0.processID == getpid() }
-        var shots: [DisplayShot] = []
-        for d in content.displays where only == nil || d.displayID == only {
-            guard let frame = frames[d.displayID] else { continue }
-            let filter = excludingOwnWindows
-                ? SCContentFilter(display: d, excludingApplications: ownApp, exceptingWindows: [])
-                : SCContentFilter(display: d, excludingWindows: [])
-            let config = SCStreamConfiguration()
-            let scale = CGFloat(filter.pointPixelScale)
-            config.width = Int((filter.contentRect.width * scale).rounded())
-            config.height = Int((filter.contentRect.height * scale).rounded())
-            config.showsCursor = false
-            config.captureResolution = .best
-            let img = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-            shots.append(DisplayShot(displayID: d.displayID, image: img, frame: frame))
+        let ids = frames.keys.filter { only == nil || $0 == only }
+        let shots = try await withThrowingTaskGroup(of: DisplayShot?.self) { group in
+            for id in ids {
+                guard let frame = frames[id] else { continue }
+                group.addTask {
+                    // ScreenCaptureKit objects aren't Sendable: each child fetches its own content.
+                    let img = try await captureDisplay(id, excludingOwnWindows: excludingOwnWindows)
+                    return img.map { DisplayShot(displayID: id, image: $0, frame: frame) }
+                }
+            }
+            var out: [DisplayShot] = []
+            for try await s in group { if let s { out.append(s) } }
+            return out
         }
         if shots.isEmpty { throw CaptureError(message: L("Nessuno schermo da catturare")) }
         return shots
+    }
+
+    @concurrent private static func captureDisplay(_ id: CGDirectDisplayID, excludingOwnWindows: Bool) async throws -> CGImage? {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let d = content.displays.first(where: { $0.displayID == id }) else { return nil }
+        let filter = excludingOwnWindows
+            ? SCContentFilter(display: d, excludingApplications: content.applications.filter { $0.processID == getpid() },
+                              exceptingWindows: [])
+            : SCContentFilter(display: d, excludingWindows: [])
+        let config = SCStreamConfiguration()
+        let scale = CGFloat(filter.pointPixelScale)
+        config.width = Int((filter.contentRect.width * scale).rounded())
+        config.height = Int((filter.contentRect.height * scale).rounded())
+        config.showsCursor = false
+        config.captureResolution = .best
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 
     /// Captures one region of a display. `rect` is in display-local points, top-left origin.
