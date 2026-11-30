@@ -50,6 +50,7 @@ final class ModuleRegistry {
         FinderCutModule(),
         AltTabModule(),
         DockPreviewModule(),
+        ScreenshotModule(),
     ]
 
     /// Modules currently running.

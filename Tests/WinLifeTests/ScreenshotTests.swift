@@ -1,0 +1,237 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import WinLife
+
+// MARK: Selection & coordinates
+
+@Test func selectionIsNormalizedAndClamped() {
+    let bounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    // Dragging up-left gives a positive rect.
+    #expect(ShotGeometry.selection(from: CGPoint(x: 300, y: 200), to: CGPoint(x: 100, y: 50), clampedTo: bounds)
+        == CGRect(x: 100, y: 50, width: 200, height: 150))
+    // Dragging past the display edge stops at the edge.
+    #expect(ShotGeometry.selection(from: CGPoint(x: 1400, y: 850), to: CGPoint(x: 1600, y: 1000), clampedTo: bounds)
+        == CGRect(x: 1400, y: 850, width: 40, height: 50))
+    #expect(ShotGeometry.selection(from: CGPoint(x: 10, y: 10), to: CGPoint(x: -50, y: -20), clampedTo: bounds)
+        == CGRect(x: 0, y: 0, width: 10, height: 10))
+}
+
+@Test func spaceMoveStaysInsideDisplay() {
+    let bounds = CGRect(x: 0, y: 0, width: 1000, height: 800)
+    let r = CGRect(x: 900, y: 10, width: 80, height: 50)
+    #expect(ShotGeometry.move(r, by: CGVector(dx: 100, dy: -40), within: bounds) == CGRect(x: 920, y: 0, width: 80, height: 50))
+    #expect(ShotGeometry.move(r, by: CGVector(dx: -10, dy: 5), within: bounds) == CGRect(x: 890, y: 15, width: 80, height: 50))
+}
+
+@Test func pointPixelConversionScale1And2() {
+    #expect(ShotGeometry.scale(imagePixels: 2880, points: 1440) == 2)
+    #expect(ShotGeometry.scale(imagePixels: 1920, points: 1920) == 1)
+    let p = CGPoint(x: 100.5, y: 40)
+    #expect(ShotGeometry.pixel(fromPoint: p, scale: 1) == p)
+    #expect(ShotGeometry.pixel(fromPoint: p, scale: 2) == CGPoint(x: 201, y: 80))
+    #expect(ShotGeometry.point(fromPixel: CGPoint(x: 201, y: 80), scale: 2) == p)
+
+    let sel = CGRect(x: 10.3, y: 20.6, width: 100, height: 50)
+    #expect(ShotGeometry.pixelRect(fromPoints: sel, scale: 1, imageSize: CGSize(width: 1920, height: 1080))
+        == CGRect(x: 10, y: 21, width: 100, height: 50))
+    #expect(ShotGeometry.pixelRect(fromPoints: sel, scale: 2, imageSize: CGSize(width: 2880, height: 1800))
+        == CGRect(x: 21, y: 41, width: 200, height: 100))
+    // Clamped to the image.
+    #expect(ShotGeometry.pixelRect(fromPoints: CGRect(x: 1400, y: 880, width: 100, height: 100), scale: 2,
+                                   imageSize: CGSize(width: 2880, height: 1800)) == CGRect(x: 2800, y: 1760, width: 80, height: 40))
+
+    #expect(ShotGeometry.pixelIndex(fromPoint: CGPoint(x: 10.7, y: 3.2), scale: 2, width: 100, height: 100) == (21, 6))
+    #expect(ShotGeometry.pixelIndex(fromPoint: CGPoint(x: 999, y: -5), scale: 1, width: 100, height: 100) == (99, 0))
+}
+
+@Test func fileNameFormat() {
+    var c = DateComponents()
+    c.year = 2026; c.month = 3; c.day = 7; c.hour = 9; c.minute = 5; c.second = 2
+    c.timeZone = TimeZone(identifier: "Europe/Rome")
+    let date = Calendar(identifier: .gregorian).date(from: c)!
+    #expect(ShotGeometry.fileName(for: date, timeZone: TimeZone(identifier: "Europe/Rome")!) == "Screenshot 2026-03-07 09.05.02.png")
+
+    let folder = URL(fileURLWithPath: "/tmp/x")
+    let taken: Set<String> = ["/tmp/x/a.png", "/tmp/x/a (2).png"]
+    #expect(ShotGeometry.uniqueURL(in: folder, name: "a.png") { taken.contains($0.path) }.lastPathComponent == "a (3).png")
+}
+
+// MARK: Annotations
+
+@Test func annotationHitTesting() {
+    let line = Annotation(kind: .line, points: [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0)], width: 4)
+    #expect(line.hitTest(CGPoint(x: 50, y: 3), tolerance: 2))
+    #expect(!line.hitTest(CGPoint(x: 50, y: 10), tolerance: 2))
+    #expect(!line.hitTest(CGPoint(x: 120, y: 0), tolerance: 2))
+
+    let rect = Annotation(kind: .rectangle, points: [CGPoint(x: 100, y: 100), CGPoint(x: 10, y: 10)], width: 2)
+    #expect(rect.bounds == CGRect(x: 10, y: 10, width: 90, height: 90))
+    #expect(rect.hitTest(CGPoint(x: 10, y: 50), tolerance: 3))       // on the left edge
+    #expect(!rect.hitTest(CGPoint(x: 55, y: 55), tolerance: 3))      // inside a stroked box: no hit
+
+    let ellipse = Annotation(kind: .ellipse, points: [CGPoint(x: 0, y: 0), CGPoint(x: 200, y: 100)], width: 2)
+    #expect(ellipse.hitTest(CGPoint(x: 200, y: 50), tolerance: 3))   // rightmost point
+    #expect(ellipse.hitTest(CGPoint(x: 100, y: 1), tolerance: 3))    // top
+    #expect(!ellipse.hitTest(CGPoint(x: 100, y: 50), tolerance: 3))  // center
+    #expect(!ellipse.hitTest(CGPoint(x: 5, y: 5), tolerance: 3))     // bounding-box corner, outside the ellipse
+
+    let blur = Annotation(kind: .blur, points: [CGPoint(x: 0, y: 0), CGPoint(x: 50, y: 50)])
+    #expect(blur.hitTest(CGPoint(x: 25, y: 25), tolerance: 0))
+
+    let marker = Annotation(kind: .marker, points: [CGPoint(x: 50, y: 50)], size: 10)
+    #expect(marker.hitTest(CGPoint(x: 58, y: 50), tolerance: 0))
+    #expect(!marker.hitTest(CGPoint(x: 70, y: 50), tolerance: 2))
+
+    let free = Annotation(kind: .freehand, points: [CGPoint(x: 0, y: 0), CGPoint(x: 10, y: 10), CGPoint(x: 20, y: 0)], width: 2)
+    #expect(free.hitTest(CGPoint(x: 15, y: 5), tolerance: 1))
+    #expect(!free.hitTest(CGPoint(x: 10, y: 0), tolerance: 1))
+
+    // Topmost wins.
+    var doc = AnnotationDocument()
+    doc.add(Annotation(kind: .highlighter, points: [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 100)]))
+    doc.add(Annotation(kind: .pixelate, points: [CGPoint(x: 40, y: 40), CGPoint(x: 60, y: 60)]))
+    #expect(doc.hit(CGPoint(x: 50, y: 50), tolerance: 0)?.kind == .pixelate)
+    #expect(doc.hit(CGPoint(x: 10, y: 10), tolerance: 0)?.kind == .highlighter)
+    #expect(doc.hit(CGPoint(x: 500, y: 500), tolerance: 0) == nil)
+}
+
+@Test func numberedMarkersAutoIncrementAndUndo() {
+    var doc = AnnotationDocument()
+    for i in 0..<3 { doc.add(Annotation(kind: .marker, points: [CGPoint(x: i * 10, y: 0)], size: 10)) }
+    #expect(doc.annotations.map(\.number) == [1, 2, 3])
+    #expect(doc.nextMarkerNumber == 4)
+    doc.undo()
+    #expect(doc.annotations.count == 2)
+    #expect(doc.nextMarkerNumber == 3)
+    doc.redo()
+    #expect(doc.annotations.map(\.number) == [1, 2, 3])
+    doc.undo()
+    doc.add(Annotation(kind: .marker, points: [.zero], size: 10))
+    #expect(doc.annotations.map(\.number) == [1, 2, 3])
+    #expect(!doc.canRedo) // a new change clears redo
+    // Other annotations don't consume numbers.
+    doc.add(Annotation(kind: .arrow, points: [.zero, CGPoint(x: 5, y: 5)]))
+    doc.add(Annotation(kind: .marker, points: [.zero], size: 10))
+    #expect(doc.annotations.last?.number == 4)
+}
+
+@Test func moveDeleteAndCropAreUndoable() {
+    var doc = AnnotationDocument()
+    let a = Annotation(kind: .line, points: [.zero, CGPoint(x: 10, y: 0)])
+    doc.add(a)
+    doc.replace(a.moved(by: CGVector(dx: 5, dy: 5)))
+    #expect(doc.annotations[0].points == [CGPoint(x: 5, y: 5), CGPoint(x: 15, y: 5)])
+    doc.remove(id: a.id)
+    #expect(doc.annotations.isEmpty)
+    doc.setCrop(CGRect(x: 1, y: 2, width: 3, height: 4))
+    doc.undo(); #expect(doc.crop == nil)
+    doc.undo(); #expect(doc.annotations.count == 1)
+    doc.undo(); #expect(doc.annotations[0].points[0] == .zero)
+    // No-op changes are not recorded.
+    var d2 = AnnotationDocument()
+    d2.setCrop(nil)
+    #expect(!d2.canUndo)
+}
+
+// MARK: Measure
+
+@Test func measureDistance() {
+    let d = Measure.distance(CGPoint(x: 10, y: 10), CGPoint(x: 40, y: 50))
+    #expect(d.dx == 30 && d.dy == 40)
+    #expect(d.length == 50)
+    #expect(d.label == "50 px  (Δx 30, Δy 40)")
+}
+
+@Test func autoMeasureFindsEdges() {
+    // White 100×60 canvas with a gray box from x 20...69, y 10...39 (50 × 30), plus slight noise inside.
+    var bmp = RGBABitmap(width: 100, height: 60, fill: (255, 255, 255))
+    for y in 10..<40 { for x in 20..<70 { bmp.set(x, y, (120, 120, 120)) } }
+    bmp.set(30, 25, (125, 118, 121)) // within tolerance
+    let s = Measure.autoSpan(in: bmp, x: 25, y: 25)
+    #expect(s == Measure.Span(left: 20, right: 69, top: 10, bottom: 39))
+    #expect(s?.width == 50 && s?.height == 30)
+    // From the white margin: the gap between the box and the left edge on that row is 20 px wide.
+    let m = Measure.autoSpan(in: bmp, x: 5, y: 25)
+    #expect(m?.width == 20)
+    #expect(m?.height == 60)
+    #expect(Measure.autoSpan(in: bmp, x: 200, y: 0) == nil)
+}
+
+// MARK: Scroll stitching
+
+private func syntheticPage(width: Int, height: Int) -> GrayBitmap {
+    // Deterministic, non-periodic "document": bands of random height and tone (like lines of text),
+    // each with its own horizontal pattern, plus light per-pixel noise.
+    var seed: UInt32 = 12345
+    func rnd(_ n: Int) -> Int { seed = seed &* 1_103_515_245 &+ 12345; return Int((seed >> 16) % UInt32(n)) }
+    var px = [UInt8](repeating: 0, count: width * height)
+    var y = 0
+    while y < height {
+        let h = 3 + rnd(14), tone = rnd(200), period = 2 + rnd(9), phase = rnd(10)
+        for yy in y..<min(height, y + h) {
+            for x in 0..<width {
+                let stripe = ((x + phase) / period) % 2 == 0 ? 40 : 0
+                px[yy * width + x] = UInt8(min(255, tone + stripe + rnd(12)))
+            }
+        }
+        y += h
+    }
+    return GrayBitmap(width: width, height: height, pixels: px)
+}
+
+@Test func scrollStitchFindsKnownShift() {
+    let page = syntheticPage(width: 64, height: 400)
+    let a = page.rows(0, 120), b = page.rows(37, 157)
+    let r = ScrollStitch.bestOffset(prev: a, next: b, range: 0...90)
+    #expect(r.offset == 37)
+    #expect(r.score == 0)
+    // Same frame: no movement.
+    #expect(ScrollStitch.bestOffset(prev: a, next: a, range: 0...90).offset == 0)
+}
+
+@Test func scrollStitchCoarseToFine() {
+    let full = syntheticPage(width: 320, height: 1200)
+    let a = full.rows(0, 400), b = full.rows(133, 533)
+    let factor = 4
+    func down(_ g: GrayBitmap) -> GrayBitmap {
+        let w = g.width / factor, h = g.height / factor
+        var px = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h { for x in 0..<w {
+            var s = 0
+            for dy in 0..<factor { for dx in 0..<factor { s += Int(g.pixels[(y * factor + dy) * g.width + x * factor + dx]) } }
+            px[y * w + x] = UInt8(s / (factor * factor))
+        } }
+        return GrayBitmap(width: w, height: h, pixels: px)
+    }
+    let r = ScrollStitch.offset(prevSmall: down(a), nextSmall: down(b), prevFull: a, nextFull: b, factor: factor)
+    #expect(r.offset == 133)
+    #expect(ScrollStitch.factor(forWidth: 1600) == 10)
+    #expect(ScrollStitch.factor(forWidth: 100) == 1)
+}
+
+@Test func ocrLinesOrderedTopToBottom() {
+    let text = OCR.lines(from: [
+        ("second", CGRect(x: 0.1, y: 0.5, width: 0.3, height: 0.05)),
+        ("first", CGRect(x: 0.1, y: 0.8, width: 0.3, height: 0.05)),
+        ("first-right", CGRect(x: 0.6, y: 0.81, width: 0.3, height: 0.05)),
+    ])
+    #expect(text == "first\nfirst-right\nsecond")
+}
+
+@Test func scrollStitcherBuildsTallImage() throws {
+    let page = syntheticPage(width: 320, height: 1200)
+    let data = Data(page.pixels) as CFData
+    let provider = try #require(CGDataProvider(data: data))
+    let img = try #require(CGImage(width: 320, height: 1200, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: 320,
+                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    var s = ScrollStitcher()
+    for top in [0, 0, 133, 260, 260, 401] {   // repeated frames (no scroll) are ignored
+        s.add(try #require(img.cropping(to: CGRect(x: 0, y: top, width: 320, height: 400))))
+    }
+    #expect(s.frameCount == 4)
+    #expect(s.totalHeight == 801)
+    let out = try #require(s.result())
+    #expect(out.width == 320 && out.height == 801)
+}
