@@ -45,8 +45,6 @@ final class ModuleRegistry {
         SystemMonitorModule(),
         ClipboardModule(),
         ColorPickerModule(),
-        WindowSnapModule(),
-        AlwaysOnTopModule(),
     ]
 
     /// Modules currently running.

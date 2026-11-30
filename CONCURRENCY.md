@@ -47,7 +47,10 @@ WinLife builds with the **Command Line Tools**. SwiftUI macros (`@State`, `@Entr
 ```bash
 # from the WinLife folder: build in a folder outside ~/Documents (iCloud breaks the build database)
 swift build --scratch-path "${TMPDIR:-/tmp}/winlife-build"
-swift test  --scratch-path "${TMPDIR:-/tmp}/winlife-build"
+# The explicit plugin path works around the CLT failing to find the Swift Testing macros
+# ("plugin for module 'TestingMacros' not found")
+swift test  --scratch-path "${TMPDIR:-/tmp}/winlife-build" \
+  -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
 ./build.sh          # dist/WinLife.app, signed with the Apple Development certificate
 open dist/WinLife.app --args --open-settings <module-id>
 ```
