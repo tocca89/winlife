@@ -49,6 +49,12 @@ final class SettingsWindow: NSObject, NSToolbarDelegate {
         fitHeight(animated: true)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        clearFocus()
+    }
+
+    /// Don't start with a text field focused (blue ring, selected text), like Shottr.
+    private func clearFocus() {
+        DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(nil) }
     }
 
     /// Like macOS preferences windows: the window takes the height of the selected page (keeping its top edge),
@@ -76,6 +82,7 @@ final class SettingsWindow: NSObject, NSToolbarDelegate {
         model.selection = sender.itemIdentifier.rawValue
         updateTitle()
         fitHeight(animated: true)
+        clearFocus()
     }
 
     // MARK: NSToolbarDelegate

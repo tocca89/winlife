@@ -392,6 +392,7 @@ struct ScreenshotSettingsView: View {
         } footer: {
             Text(L("Con «Salva» ogni cattura viene salvata subito nella cartella e le modifiche nell'editor aggiornano lo stesso file."))
                 .font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
         Section {
             LabeledContent(L("Scorciatoie di sistema")) {
@@ -423,6 +424,7 @@ struct ScreenshotSettingsView: View {
         } footer: {
             Text(L("Trascina per selezionare · Spazio durante il trascinamento sposta la selezione · Invio cattura lo schermo intero · Esc annulla"))
                 .font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -432,6 +434,8 @@ struct ScreenshotSettingsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 ShortcutRecorder(combo: ShotHotkeys.combo(for: a), onChange: { setCombo(a, $0) }, onRecordingChange: recording)
                     .frame(width: 150, height: 24)
+                    // An NSView has no text baseline: give it one at its middle so the left label lines up.
+                    .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 4 }
                 if let c = status.conflicts[a] {
                     Text(c).font(.caption).foregroundStyle(.orange)
                 } else if status.systemConflict(for: a) {
