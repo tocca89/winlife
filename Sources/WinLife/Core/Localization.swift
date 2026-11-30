@@ -37,6 +37,20 @@ nonisolated func L(_ key: String, _ args: CVarArg...) -> String {
 
 // en, es, fr, de, pt
 nonisolated private let translations: [String: [String]] = [
+    // Menu bar icons + editor round 2
+    "Con l'icona spenta restano la scorciatoia e il menu di WinLife. Sui MacBook con notch le icone possono sparire quando la barra dei menu è piena.": ["With the icon off, the shortcut and the WinLife menu still work. On MacBooks with a notch, icons can disappear when the menu bar is full.", "Con el icono desactivado siguen funcionando el atajo y el menú de WinLife. En los MacBook con notch, los iconos pueden desaparecer cuando la barra de menús está llena.", "Sans l'icône, le raccourci et le menu WinLife restent disponibles. Sur les MacBook avec encoche, les icônes peuvent disparaître quand la barre des menus est pleine.", "Ohne Symbol bleiben der Kurzbefehl und das WinLife-Menü verfügbar. Auf MacBooks mit Notch können Symbole verschwinden, wenn die Menüleiste voll ist.", "Com o ícone desligado, o atalho e o menu do WinLife continuam disponíveis. Em MacBooks com notch, os ícones podem sumir quando a barra de menus está cheia."],
+    "Copia hex": ["Copy Hex", "Copiar hex", "Copier l'hex", "Hex kopieren", "Copiar hex"],
+    "Elimina": ["Delete", "Eliminar", "Supprimer", "Löschen", "Apagar"],
+    "Fissa": ["Pin", "Fijar", "Épingler", "Anheften", "Fixar"],
+    "Impostazioni": ["Settings", "Ajustes", "Réglages", "Einstellungen", "Ajustes"],
+    "Mostra icona nella barra dei menu": ["Show icon in the menu bar", "Mostrar icono en la barra de menús", "Afficher l'icône dans la barre des menus", "Symbol in der Menüleiste anzeigen", "Mostrar ícone na barra de menus"],
+    "Ombra": ["Shadow", "Sombra", "Ombre", "Schatten", "Sombra"],
+    "Piena": ["Filled", "Rellena", "Pleine", "Gefüllt", "Cheia"],
+    "Preleva un colore dallo schermo": ["Pick a color from the screen", "Tomar un color de la pantalla", "Prélever une couleur à l'écran", "Farbe vom Bildschirm aufnehmen", "Capturar uma cor da tela"],
+    "Regola": ["Adjust", "Ajustar", "Ajuster", "Anpassen", "Ajustar"],
+    "Regola il colore a mano": ["Adjust the color manually", "Ajustar el color a mano", "Ajuster la couleur manuellement", "Farbe manuell anpassen", "Ajustar a cor manualmente"],
+    "Rimuovi dai fissati": ["Unpin", "Dejar de fijar", "Désépingler", "Loslösen", "Desafixar"],
+    "Sottile": ["Thin", "Fina", "Fine", "Dünn", "Fina"],
     // Screenshot rework
     "1. Vai in Impostazioni di Sistema → Tastiera → Abbreviazioni da tastiera": ["1. Go to System Settings → Keyboard → Keyboard Shortcuts", "1. Ve a Configuración del Sistema → Teclado → Funciones rápidas de teclado", "1. Allez dans Réglages Système → Clavier → Raccourcis clavier", "1. Gehe zu Systemeinstellungen → Tastatur → Tastaturkurzbefehle", "1. Vá em Ajustes do Sistema → Teclado → Atalhos de Teclado"],
     "2. Seleziona «Istantanee schermo» e togli le spunte alle scorciatoie di sistema": ["2. Select «Screenshots» and untick the system shortcuts", "2. Selecciona «Capturas de pantalla» y desmarca los atajos del sistema", "2. Sélectionnez «Captures d'écran» et décochez les raccourcis système", "2. Wähle «Bildschirmfotos» und deaktiviere die Systemkurzbefehle", "2. Selecione «Capturas de Tela» e desmarque os atalhos do sistema"],
