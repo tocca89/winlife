@@ -37,6 +37,15 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
 
     static func closeAll() { for c in open { c.window.close() } }
 
+    /// Builds the editor without showing it (design snapshots, `--snapshot-editor`).
+    static func makeOffscreen(image: CGImage, scale: CGFloat) -> EditorWindowController {
+        let c = EditorWindowController(image: image, scale: scale)
+        c.window.layoutIfNeeded()
+        c.zoomToFit()
+        return c
+    }
+
+
     private init(image: CGImage, scale: CGFloat) {
         self.scale = max(1, scale)
         canvas = EditorCanvas(image: image, scale: scale)
@@ -54,6 +63,8 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
         buildToolbar()
         buildContent()
         sizeWindow()
+        canvas.shadows = UserDefaults.standard.object(forKey: StylePopoverController.shadowsKey) as? Bool ?? true
+        canvas.arrowStyle = ArrowStyle(rawValue: UserDefaults.standard.string(forKey: StylePopoverController.arrowKey) ?? "") ?? .fat
         canvas.onChange = { [weak self] in self?.refresh() }
         canvas.onHover = { [weak self] c in self?.showHover(c) }
         canvas.onTab = { [weak self] in self?.copyHoverColor() }
@@ -71,6 +82,7 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
         tb.showsBaselineSeparator = false
         window.toolbar = tb
         window.toolbarStyle = .unifiedCompact
+        window.titlebarSeparatorStyle = .none
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -206,10 +218,16 @@ final class EditorWindowController: NSObject, NSWindowDelegate, NSToolbarDelegat
 
     @objc private func showStyle(_ sender: NSButton) {
         if let p = popover, p.isShown { p.close(); return }
-        let vc = StylePopoverController(color: canvas.color, width: canvas.strokeWidth) { [weak self] color, width in
-            self?.canvas.color = color
-            self?.canvas.strokeWidth = width
-            self?.refresh()
+        let vc = StylePopoverController(style: .init(color: canvas.color, width: canvas.strokeWidth, shadows: canvas.shadows,
+                                                     arrowStyle: canvas.arrowStyle)) { [weak self] st in
+            guard let self else { return }
+            self.canvas.color = st.color
+            self.canvas.strokeWidth = st.width
+            self.canvas.shadows = st.shadows
+            self.canvas.arrowStyle = st.arrowStyle
+            UserDefaults.standard.set(st.shadows, forKey: StylePopoverController.shadowsKey)
+            UserDefaults.standard.set(st.arrowStyle.rawValue, forKey: StylePopoverController.arrowKey)
+            self.refresh()
         }
         let p = NSPopover()
         p.behavior = .transient
@@ -341,7 +359,7 @@ final class CanvasContainer: NSView {
         self.canvas = canvas
         let size = canvas.frame.size
         let pad = AnnotationRenderer.backdropPadding(for: canvas.renderer.imageSize) / canvas.imageScale
-        margin = max(48, pad + 28, max(size.width, size.height) * 0.05)
+        margin = max(48, pad + 28, max(size.width, size.height) * 0.05).rounded()
         super.init(frame: CGRect(x: 0, y: 0, width: size.width + 2 * margin, height: size.height + 2 * margin))
         canvas.setFrameOrigin(CGPoint(x: margin, y: margin))
         addSubview(canvas)
@@ -450,28 +468,38 @@ final class ToolbarSeparator: NSView {
     }
 }
 
-/// Two-line label: value on top, caption below (as in Shottr's title bar).
-final class InfoLabel: NSStackView {
-    private let top = NSTextField(labelWithString: "")
-    private let bottom = NSTextField(labelWithString: "")
+/// Two-line label: value on top, caption below (as in Shottr's title bar). One text field with tight line
+/// heights so both lines fit the compact title bar.
+final class InfoLabel: NSTextField {
+    private var current = ("", "")
 
     init() {
         super.init(frame: .zero)
-        orientation = .vertical
-        alignment = .leading
-        spacing = 0
-        top.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        bottom.font = .systemFont(ofSize: 10)
-        bottom.textColor = .secondaryLabelColor
-        addArrangedSubview(top)
-        addArrangedSubview(bottom)
+        isEditable = false
+        isSelectable = false
+        isBordered = false
+        drawsBackground = false
+        maximumNumberOfLines = 2
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 26).isActive = true
     }
 
-    @available(*, unavailable) required init(coder: NSCoder) { fatalError() }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func set(top t: String, bottom b: String) {
-        if top.stringValue != t { top.stringValue = t }
-        if bottom.stringValue != b { bottom.stringValue = b }
+    func set(top: String, bottom: String) {
+        guard current != (top, bottom) else { return }
+        current = (top, bottom)
+        let p = NSMutableParagraphStyle()
+        p.minimumLineHeight = 12.5
+        p.maximumLineHeight = 12.5
+        let s = NSMutableAttributedString(string: top + "\n", attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: p,
+        ])
+        s.append(NSAttributedString(string: bottom, attributes: [
+            .font: NSFont.systemFont(ofSize: 9.5), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: p,
+        ]))
+        attributedStringValue = s
     }
 }
 
@@ -506,15 +534,25 @@ final class StylePopoverController: NSViewController {
     ]
     static let widths: [CGFloat] = [2, 4, 6, 10, 16]
 
-    private var color: ShotColor
-    private var width: CGFloat
-    private let onChange: (ShotColor, CGFloat) -> Void
+    static let shadowsKey = "screenshot.editor.shadows"
+    static let arrowKey = "screenshot.editor.arrowStyle"
+
+    struct Style {
+        var color: ShotColor
+        var width: CGFloat
+        var shadows: Bool
+        var arrowStyle: ArrowStyle
+    }
+
+    private var style: Style
+    private let onChange: (Style) -> Void
     private let well = NSColorWell(style: .minimal)
     private let widthControl = NSSegmentedControl()
+    private let arrowControl = NSSegmentedControl()
+    private let shadowBox = NSButton(checkboxWithTitle: L("Ombra"), target: nil, action: nil)
 
-    init(color: ShotColor, width: CGFloat, onChange: @escaping (ShotColor, CGFloat) -> Void) {
-        self.color = color
-        self.width = width
+    init(style: Style, onChange: @escaping (Style) -> Void) {
+        self.style = style
         self.onChange = onChange
         super.init(nibName: nil, bundle: nil)
     }
@@ -531,7 +569,7 @@ final class StylePopoverController: NSViewController {
             return b
         })
         swatches.spacing = 2
-        well.color = NSColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: 1)
+        well.color = NSColor(srgbRed: style.color.r, green: style.color.g, blue: style.color.b, alpha: 1)
         well.target = self
         well.action = #selector(wellChanged)
         well.widthAnchor.constraint(equalToConstant: 38).isActive = true
@@ -540,13 +578,24 @@ final class StylePopoverController: NSViewController {
             widthControl.setLabel("\(Int(w))", forSegment: i)
             widthControl.setWidth(30, forSegment: i)
         }
-        widthControl.selectedSegment = Self.widths.firstIndex(of: width) ?? 1
+        widthControl.selectedSegment = Self.widths.firstIndex(of: style.width) ?? 1
         widthControl.target = self
         widthControl.action = #selector(widthChanged)
         widthControl.controlSize = .small
         let custom = NSStackView(views: [NSTextField(labelWithString: L("Personalizzato")), well])
         let widthRow = NSStackView(views: [NSTextField(labelWithString: L("Spessore")), widthControl])
-        let stack = NSStackView(views: [swatches, custom, widthRow])
+        arrowControl.segmentCount = 2
+        arrowControl.setLabel(L("Piena"), forSegment: 0)
+        arrowControl.setLabel(L("Sottile"), forSegment: 1)
+        arrowControl.selectedSegment = style.arrowStyle == .fat ? 0 : 1
+        arrowControl.controlSize = .small
+        arrowControl.target = self
+        arrowControl.action = #selector(arrowChanged)
+        let arrowRow = NSStackView(views: [NSTextField(labelWithString: L("Freccia")), arrowControl])
+        shadowBox.state = style.shadows ? .on : .off
+        shadowBox.target = self
+        shadowBox.action = #selector(shadowChanged)
+        let stack = NSStackView(views: [swatches, custom, widthRow, arrowRow, shadowBox])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -555,22 +604,32 @@ final class StylePopoverController: NSViewController {
     }
 
     @objc private func presetTapped(_ sender: NSButton) {
-        color = Self.presets[sender.tag]
-        well.color = NSColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: 1)
-        onChange(color, width)
+        style.color = Self.presets[sender.tag]
+        well.color = NSColor(srgbRed: style.color.r, green: style.color.g, blue: style.color.b, alpha: 1)
+        onChange(style)
     }
 
     @objc private func wellChanged() {
         guard let c = well.color.usingColorSpace(.sRGB) else { return }
-        color = ShotColor(r: c.redComponent, g: c.greenComponent, b: c.blueComponent)
-        onChange(color, width)
+        style.color = ShotColor(r: c.redComponent, g: c.greenComponent, b: c.blueComponent)
+        onChange(style)
     }
 
     @objc private func widthChanged() {
         let i = widthControl.selectedSegment
         guard Self.widths.indices.contains(i) else { return }
-        width = Self.widths[i]
-        onChange(color, width)
+        style.width = Self.widths[i]
+        onChange(style)
+    }
+
+    @objc private func arrowChanged() {
+        style.arrowStyle = arrowControl.selectedSegment == 1 ? .thin : .fat
+        onChange(style)
+    }
+
+    @objc private func shadowChanged() {
+        style.shadows = shadowBox.state == .on
+        onChange(style)
     }
 }
 
@@ -609,8 +668,9 @@ final class CenteringClipView: NSClipView {
         var r = super.constrainBoundsRect(proposedBounds)
         guard let doc = documentView else { return r }
         let f = doc.frame
-        if r.width > f.width { r.origin.x = (f.width - r.width) / 2 }
-        if r.height > f.height { r.origin.y = (f.height - r.height) / 2 }
+        // Whole units keep the image on device-pixel boundaries at 100 % (no half-pixel blur).
+        if r.width > f.width { r.origin.x = ((f.width - r.width) / 2).rounded() }
+        if r.height > f.height { r.origin.y = ((f.height - r.height) / 2).rounded() }
         return r
     }
 }
