@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Screenshots modeled on Shottr: area (frozen screen + magnifier), window, full screen, scrolling capture and OCR,
-/// then an annotation editor with ruler, eyedropper, pixelate/blur and pinning.
+/// Screenshots modeled on Shottr: full screen, area (frozen screen + magnifier), window, active window,
+/// scrolling capture with automatic scrolling, instant text/QR recognition, then an annotation editor.
 final class ScreenshotModule: WinLifeModule {
     let id = "screenshot"
     var title: String { L("Screenshot") }
@@ -11,30 +11,22 @@ final class ScreenshotModule: WinLifeModule {
     let inspiredBy = "Shottr"
     var permissions: [Permission] { [.screenRecording] }
 
+    private var running = false
     private var busy = false
-    /// App that was frontmost before the overlay activated WinLife; refocused when no editor opens.
-    private weak var previousApp: NSRunningApplication?
     private var countdown: CountdownPanel?
+    /// Last area capture, for "Ripeti l'ultima area".
+    private var lastArea: (display: CGDirectDisplayID, rect: CGRect)?
+    /// App that was frontmost before the capture; refocused when no editor opens.
+    private weak var previousApp: NSRunningApplication?
 
     func start() {
-        var conflicts: [CaptureMode: String] = [:]
-        for m in CaptureMode.allCases {
-            let err = HotkeyManager.shared.register(id: m.hotkeyID, owner: id, title: m.title, combo: m.combo) { [weak self] in
-                self?.capture(m)
-            }
-            switch err {
-            case .usedInWinLife(let other): conflicts[m] = L("Già usata da %@", other)
-            case .usedElsewhere: conflicts[m] = L("Già usata da un'altra app")
-            case nil: break
-            }
-        }
-        ShotStatus.shared.conflicts = conflicts
-        if !conflicts.isEmpty {
-            HUD.shared.failure(L("Scorciatoia %@ già in uso", conflicts.keys.map(\.combo.display).sorted().joined(separator: ", ")))
-        }
+        running = true
+        registerHotkeys()
+        ShotStatus.shared.refreshSystem()
     }
 
     func stop() {
+        running = false
         HotkeyManager.shared.unregisterAll(owner: id)
         ShotStatus.shared.conflicts = [:]
         countdown?.close()
@@ -46,16 +38,50 @@ final class ScreenshotModule: WinLifeModule {
         busy = false
     }
 
-    func menuItems() -> [NSMenuItem] {
-        var items = CaptureMode.allCases.map { m in
-            MenuAction.item(m.title, key: m.combo.label, modifiers: m.combo.flags) { [weak self] in self?.capture(m) }
+    /// (Re)registers every assigned shortcut and records conflicts for the settings page.
+    private func registerHotkeys() {
+        HotkeyManager.shared.unregisterAll(owner: id)
+        var conflicts: [ShotAction: String] = [:]
+        for a in ShotAction.allCases {
+            guard let combo = ShotHotkeys.combo(for: a) else { continue }
+            let err = HotkeyManager.shared.register(id: a.hotkeyID, owner: id, title: a.title, combo: combo) { [weak self] in
+                self?.perform(a)
+            }
+            switch err {
+            case .usedInWinLife(let other): conflicts[a] = L("Già usata da %@", other)
+            case .usedElsewhere: conflicts[a] = L("Già usata da un'altra app")
+            case nil: break
+            }
         }
-        items.append(MenuAction.item(L("Area tra 3 s")) { [weak self] in self?.capture(.area, delay: 3) })
+        ShotStatus.shared.conflicts = conflicts
+        ShotStatus.shared.revision += 1
+    }
+
+    private func setCombo(_ c: KeyCombo?, for a: ShotAction) {
+        ShotHotkeys.set(c, for: a)
+        if running { registerHotkeys() } else { ShotStatus.shared.revision += 1 }
+    }
+
+    func menuItems() -> [NSMenuItem] {
+        var items = ShotAction.allCases.map { a in
+            let combo = ShotHotkeys.combo(for: a)
+            let key = combo.map(\.label).flatMap { $0.count == 1 ? $0.lowercased() : nil } ?? ""
+            return MenuAction.item(a.title, key: key, modifiers: combo?.flags ?? []) { [weak self] in self?.perform(a) }
+        }
+        items.append(MenuAction.item(L("Area tra 3 s")) { [weak self] in self?.perform(.area, delay: 3) })
         items.append(MenuAction.item(L("Apri cartella screenshot")) { Self.openFolder() })
         return items
     }
 
-    func settingsView() -> AnyView { AnyView(ScreenshotSettingsView()) }
+    func settingsView() -> AnyView {
+        AnyView(ScreenshotSettingsView(
+            setCombo: { [weak self] a, c in self?.setCombo(c, for: a) },
+            recording: { [weak self] on in
+                guard let self, self.running else { return }
+                // Suspend our shortcuts while recording so pressing one doesn't take a screenshot.
+                if on { HotkeyManager.shared.unregisterAll(owner: self.id) } else { self.registerHotkeys() }
+            }))
+    }
 
     static func openFolder() {
         let f = ShotPrefs.folder
@@ -65,98 +91,143 @@ final class ScreenshotModule: WinLifeModule {
 
     // MARK: Capture flows
 
-    func capture(_ mode: CaptureMode, delay: Int = 0) {
-        guard !busy, !CaptureOverlay.isActive, !ScrollingCapture.isActive else { return }
+    func perform(_ action: ShotAction, delay: Int = 0) {
+        // Pressing a shortcut while an overlay is up dismisses it.
+        if CaptureOverlay.isActive { CaptureOverlay.cancelActive(); return }
+        guard !busy, !ScrollingCapture.isActive else { return }
+        if action == .clipboard { openFromClipboard(); return }
+        if action == .repeatArea, lastArea == nil { perform(.area, delay: delay); return }
         guard Permission.screenRecording.isGranted else {
             HUD.shared.failure(L("Serve il permesso Registrazione schermo"))
             Permission.screenRecording.request()
             return
         }
+        let front = NSWorkspace.shared.frontmostApplication
         if delay > 0 {
             busy = true
             countdown = CountdownPanel.run(seconds: delay) { [weak self] in
                 self?.countdown = nil
                 self?.busy = false
-                self?.capture(mode)
+                self?.perform(action)
             }
             return
         }
-        busy = true
-        let front = NSWorkspace.shared.frontmostApplication
         previousApp = front?.processIdentifier == getpid() ? nil : front
+        busy = true
         Task { [weak self] in
-            await self?.run(mode)
+            await self?.run(action, front: front)
             self?.busy = false
         }
     }
 
-    private func run(_ mode: CaptureMode) async {
+    private func run(_ action: ShotAction, front: NSRunningApplication?) async {
         let frames = ScreenCapture.screenFrames()
         do {
-            switch mode {
-            case .fullScreen:
+            switch action {
+            case .fullscreen:
                 let id = Displays.screenUnderCursor.flatMap(ScreenCapture.displayID(of:))
                 let shots = try await ScreenCapture.captureDisplays(frames: frames, only: id)
                 guard let s = shots.first else { return }
                 deliver(s.image, scale: s.scale)
-            case .area, .ocr, .scrolling:
+
+            case .area:
+                let t0 = Date()
                 let shots = try await ScreenCapture.captureDisplays(frames: frames)
-                let result = await pick(.area, shots: shots)
-                handleArea(result, mode: mode)
-            case .window:
-                let result = await pick(.window, shots: [])
-                guard case .window(let w) = result else { restoreFocus(); return }
-                let (img, scale) = try await ScreenCapture.captureWindow(id: w.id, includeShadow: ShotPrefs.includeShadow)
-                deliver(img, scale: scale)
+                Log.write(String(format: "screenshot: freeze %.2f s", Date().timeIntervalSince(t0)))
+                switch await pick(.area, shots: shots) {
+                case .region(let s, let px, let pt):
+                    lastArea = (s.displayID, pt)
+                    if let crop = s.image.cropping(to: px) { deliver(crop, scale: s.scale) }
+                case .fullDisplay(let s):
+                    deliver(s.image, scale: s.scale)
+                default:
+                    restoreFocus()
+                }
+
+            case .repeatArea:
+                guard let last = lastArea else { return }
+                let img = try await ScreenCapture.captureRegion(display: last.display, rect: last.rect)
+                deliver(img, scale: ShotGeometry.scale(imagePixels: img.width, points: last.rect.width))
+
+            case .anyWindow:
+                guard case .window(let w) = await pick(.window) else { restoreFocus(); return }
+                try await captureWindow(w)
+
+            case .activeWindow:
+                guard let pid = front?.processIdentifier, pid != getpid(),
+                      let w = WindowList.onScreen().first(where: { $0.pid == pid }) else {
+                    HUD.shared.failure(L("Nessuna finestra attiva da catturare"))
+                    return
+                }
+                try await captureWindow(w)
+
+            case .scrolling:
+                guard case .liveRegion(let id, let frame, let rect) = await pick(.live(pickWindowOnClick: true)) else {
+                    restoreFocus(); return
+                }
+                ScrollingCapture.begin(display: id, frame: frame, rect: rect) { [weak self] img, scale in
+                    guard let img else { self?.restoreFocus(); return }
+                    self?.deliver(img, scale: scale)
+                }
+
+            case .ocr:
+                guard case .liveRegion(let id, _, let rect) = await pick(.live(pickWindowOnClick: false)) else {
+                    restoreFocus(); return
+                }
+                restoreFocus()
+                HUD.shared.working(L("Riconoscimento…"))
+                let t0 = Date()
+                let img = try await ScreenCapture.captureRegion(display: id, rect: rect)
+                let t1 = Date()
+                let result = try await OCR.recognize(img)
+                Log.write(String(format: "screenshot ocr: capture %.2f s, vision %.2f s",
+                                 t1.timeIntervalSince(t0), Date().timeIntervalSince(t1)))
+                show(result)
+
+            case .clipboard:
+                openFromClipboard()
             }
         } catch {
             HUD.shared.failure(L("Cattura non riuscita: %@", error.localizedDescription))
         }
     }
 
-    private func pick(_ mode: CaptureOverlay.Mode, shots: [DisplayShot]) async -> CaptureOverlay.Result {
+    private func captureWindow(_ w: WindowInfo) async throws {
+        let (img, scale) = try await ScreenCapture.captureWindow(id: w.id, includeShadow: ShotPrefs.includeShadow)
+        deliver(img, scale: scale)
+    }
+
+    private func pick(_ mode: CaptureOverlay.Mode, shots: [DisplayShot] = []) async -> CaptureOverlay.Result {
         await withCheckedContinuation { cont in
             CaptureOverlay.begin(mode: mode, shots: shots) { cont.resume(returning: $0) }
         }
     }
 
-    private func handleArea(_ result: CaptureOverlay.Result, mode: CaptureMode) {
+    private func show(_ result: OCR.Result) {
+        let pb = NSPasteboard.general
         switch result {
-        case .cancelled, .window:
-            restoreFocus()
-        case .fullDisplay(let s):
-            if mode == .ocr { recognize(s.image); restoreFocus() } else { deliver(s.image, scale: s.scale) }
-        case .region(let s, let px, let pt):
-            switch mode {
-            case .scrolling:
-                ScrollingCapture.begin(display: s.displayID, frame: s.frame, rect: pt) { [weak self] img, scale in
-                    guard let img else { self?.restoreFocus(); return }
-                    self?.deliver(img, scale: scale)
-                }
-            case .ocr:
-                if let crop = s.image.cropping(to: px) { recognize(crop) }
-                restoreFocus()
-            default:
-                if let crop = s.image.cropping(to: px) { deliver(crop, scale: s.scale) }
-            }
+        case .barcode(let payload):
+            pb.clearContents()
+            pb.setString(payload, forType: .string)
+            HUD.shared.success(L("Codice QR copiato: %@", String(payload.prefix(80))), urls: [])
+        case .text(let text):
+            pb.clearContents()
+            pb.setString(text, forType: .string)
+            let preview = text.replacingOccurrences(of: "\n", with: " ")
+            HUD.shared.success(L("Testo copiato: %@", String(preview.prefix(80))), urls: [])
+        case .nothing:
+            HUD.shared.failure(L("Nessun testo o codice trovato"))
         }
     }
 
-    private func recognize(_ image: CGImage) {
-        HUD.shared.working(L("Riconoscimento testo…"))
-        Task {
-            do {
-                let text = try await OCR.recognize(image)
-                guard !text.isEmpty else { HUD.shared.failure(L("Nessun testo trovato")); return }
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                pb.setString(text, forType: .string)
-                let preview = text.replacingOccurrences(of: "\n", with: " ")
-                HUD.shared.success(L("Testo copiato: %@", String(preview.prefix(80))), urls: [])
-            } catch {
-                HUD.shared.failure(L("OCR non riuscito: %@", error.localizedDescription))
-            }
+    private func openFromClipboard() {
+        guard let ns = NSImage(pasteboard: NSPasteboard.general),
+              let cg = ns.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            HUD.shared.failure(L("Negli appunti non c'è un'immagine"))
+            return
         }
+        let scale = ns.size.width > 0 ? max(1, CGFloat(cg.width) / ns.size.width) : 1
+        EditorWindowController.show(image: cg, scale: scale)
     }
 
     /// Applies the "after capture" preference.
@@ -164,6 +235,7 @@ final class ScreenshotModule: WinLifeModule {
         ShotOutput.playShutter()
         switch ShotPrefs.afterCapture {
         case .openEditor:
+            previousApp = nil
             EditorWindowController.show(image: image, scale: scale)
         case .copyOnly:
             ShotOutput.copy(image, scale: scale)
@@ -178,7 +250,7 @@ final class ScreenshotModule: WinLifeModule {
     }
 
     private func restoreFocus() {
-        previousApp?.activate()
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() { previousApp?.activate() }
         previousApp = nil
     }
 }

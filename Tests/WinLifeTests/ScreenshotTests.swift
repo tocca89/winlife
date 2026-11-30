@@ -235,3 +235,72 @@ private func syntheticPage(width: Int, height: Int) -> GrayBitmap {
     let out = try #require(s.result())
     #expect(out.width == 320 && out.height == 801)
 }
+
+// MARK: Phase 3
+
+@Test func shortcutsPersistWithDefaultsAndClear() throws {
+    let suite = "winlife.tests.shot.\(UUID().uuidString)"
+    let d = try #require(UserDefaults(suiteName: suite))
+    defer { d.removePersistentDomain(forName: suite) }
+    #expect(ShotHotkeys.combo(for: .area, defaults: d)?.display == "⇧⌘4")
+    #expect(ShotHotkeys.combo(for: .fullscreen, defaults: d)?.display == "⇧⌘1")
+    #expect(ShotHotkeys.combo(for: .ocr, defaults: d)?.display == "⌃⌥⌘O")
+    #expect(ShotHotkeys.combo(for: .repeatArea, defaults: d) == nil)
+    ShotHotkeys.set(KeyCombo(18, [.control, .command], "1"), for: .area, defaults: d)
+    #expect(ShotHotkeys.combo(for: .area, defaults: d)?.display == "⌃⌘1")
+    ShotHotkeys.set(nil, for: .area, defaults: d)          // cleared stays cleared (doesn't fall back to default)
+    #expect(ShotHotkeys.combo(for: .area, defaults: d) == nil)
+}
+
+@Test func systemScreenshotShortcutDetection() {
+    // Never changed: all enabled.
+    #expect(SystemScreenshotHotkeys.enabledIDs(in: nil) == [28, 29, 30, 31, 184])
+    let dict: [String: Any] = ["28": ["enabled": false], "30": ["enabled": 0], "31": ["enabled": true]]
+    let enabled = SystemScreenshotHotkeys.enabledIDs(in: dict)
+    #expect(enabled == [29, 31, 184])
+    #expect(SystemScreenshotHotkeys.conflict(keyCode: 20, mods: [.shift, .command], enabled: enabled) == nil)   // ⇧⌘3 off
+    #expect(SystemScreenshotHotkeys.conflict(keyCode: 20, mods: [.shift, .command], enabled: [28]) == 28)
+    #expect(SystemScreenshotHotkeys.conflict(keyCode: 21, mods: [.control, .shift, .command], enabled: enabled) == 31)
+    #expect(SystemScreenshotHotkeys.conflict(keyCode: 18, mods: [.shift, .command], enabled: enabled) == nil)   // ⇧⌘1
+}
+
+@Test func framesMatchDetectsMovement() throws {
+    let page = syntheticPage(width: 320, height: 1200)
+    let provider = try #require(CGDataProvider(data: Data(page.pixels) as CFData))
+    let img = try #require(CGImage(width: 320, height: 1200, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: 320,
+                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    let a = try #require(img.cropping(to: CGRect(x: 0, y: 0, width: 320, height: 400)))
+    let a2 = try #require(img.cropping(to: CGRect(x: 0, y: 0, width: 320, height: 400)))
+    let b = try #require(img.cropping(to: CGRect(x: 0, y: 280, width: 320, height: 400)))
+    #expect(ScrollStitch.framesMatch(a, a2))
+    #expect(!ScrollStitch.framesMatch(a, b))
+}
+
+@Test func spotlightEraseAndBackdrop() throws {
+    var doc = AnnotationDocument()
+    doc.add(Annotation(kind: .spotlight, points: [CGPoint(x: 10, y: 10), CGPoint(x: 50, y: 40)]))
+    doc.add(Annotation(kind: .erase, points: [CGPoint(x: 60, y: 60), CGPoint(x: 80, y: 70)]))
+    #expect(doc.hit(CGPoint(x: 30, y: 20), tolerance: 0)?.kind == .spotlight)
+    #expect(doc.hit(CGPoint(x: 70, y: 65), tolerance: 0)?.kind == .erase)
+    doc.setBackdrop(true)
+    #expect(doc.backdrop)
+    doc.undo()
+    #expect(!doc.backdrop)
+
+    // Flattening with the backdrop adds the margin on every side.
+    let base = try #require(syntheticTextImage("x", width: 200))
+    let r = AnnotationRenderer(base: base)
+    doc.setBackdrop(true)
+    let out = try #require(r.flatten(doc))
+    let pad = Int(AnnotationRenderer.backdropPadding(for: CGSize(width: base.width, height: base.height)))
+    #expect(out.width == base.width + 2 * pad)
+    #expect(out.height == base.height + 2 * pad)
+
+    // Erase fills with the surrounding color: on a white image the region stays white.
+    var d2 = AnnotationDocument()
+    d2.add(Annotation(kind: .erase, points: [CGPoint(x: 150, y: 2), CGPoint(x: 190, y: 12)]))
+    let flat = try #require(AnnotationRenderer(base: base).flatten(d2))
+    let bmp = try #require(RGBABitmap(image: flat))
+    #expect(bmp.rgb(170, 7) == (255, 255, 255))
+}

@@ -3,11 +3,15 @@ import Foundation
 
 /// Editor tools (toolbar order).
 nonisolated enum EditorTool: String, CaseIterable, Sendable {
-    case select, arrow, line, rectangle, ellipse, freehand, text, marker, highlighter, pixelate, blur, crop, measure, eyedropper
+    /// Toolbar order follows Shottr.
+    case select, text, measure, rectangle, spotlight, freehand, arrow, erase, blur, highlighter, pixelate, marker, ellipse, line,
+         crop, eyedropper
 
     var symbol: String {
         switch self {
         case .select: "cursorarrow"
+        case .spotlight: "rectangle.center.inset.filled"
+        case .erase: "eraser"
         case .arrow: "arrow.up.right"
         case .line: "line.diagonal"
         case .rectangle: "rectangle"
@@ -27,6 +31,8 @@ nonisolated enum EditorTool: String, CaseIterable, Sendable {
     var title: String {
         switch self {
         case .select: L("Seleziona")
+        case .spotlight: L("Riflettore")
+        case .erase: L("Cancella area")
         case .arrow: L("Freccia")
         case .line: L("Linea")
         case .rectangle: L("Rettangolo")
@@ -54,7 +60,7 @@ nonisolated struct ShotColor: Equatable, Sendable {
 
 /// One vector annotation. Coordinates are **image pixels**, top-left origin.
 nonisolated struct Annotation: Equatable, Sendable, Identifiable {
-    enum Kind: String, Sendable { case arrow, line, rectangle, ellipse, freehand, text, marker, highlighter, pixelate, blur }
+    enum Kind: String, Sendable { case arrow, line, rectangle, ellipse, freehand, text, marker, highlighter, pixelate, blur, spotlight, erase }
 
     var id = UUID()
     var kind: Kind
@@ -118,7 +124,7 @@ nonisolated struct Annotation: Equatable, Sendable, Identifiable {
             let len = hypot(nx, ny)
             guard k > 0 else { return min(rx, ry) <= tol }
             return abs(len - len / k) <= tol
-        case .text, .highlighter, .pixelate, .blur:
+        case .text, .highlighter, .pixelate, .blur, .spotlight, .erase:
             return bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(p)
         case .marker:
             guard let c = points.first else { return false }
@@ -141,6 +147,8 @@ nonisolated struct AnnotationDocument: Sendable {
         var annotations: [Annotation] = []
         /// Crop in image pixels; nil = whole image.
         var crop: CGRect?
+        /// Shottr's "backdrop": export with a gradient margin and a shadow around the screenshot.
+        var backdrop = false
     }
 
     private(set) var state = State()
@@ -150,6 +158,7 @@ nonisolated struct AnnotationDocument: Sendable {
 
     var annotations: [Annotation] { state.annotations }
     var crop: CGRect? { state.crop }
+    var backdrop: Bool { state.backdrop }
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
 
@@ -180,6 +189,7 @@ nonisolated struct AnnotationDocument: Sendable {
     }
 
     mutating func setCrop(_ r: CGRect?) { change { $0.crop = r } }
+    mutating func setBackdrop(_ on: Bool) { change { $0.backdrop = on } }
 
     mutating func undo() {
         guard let s = undoStack.popLast() else { return }
