@@ -159,13 +159,27 @@ final class TrueCloseModule: WinLifeModule {
         checks[pid] = nil
         guard let w = watches[pid], let app = NSRunningApplication(processIdentifier: pid) else { return }
         let excluded = Self.excluded
-        let count = AXWindowCount.count(ofPID: pid)
+        var count = AXWindowCount.count(ofPID: pid)
+        // Accessibility only lists windows on the current Space: an app whose other windows live on another
+        // Space would look empty. The window server sees every Space, so if it still has windows, don't quit.
+        if count == 0, Self.windowServerHasWindows(pid: pid) { count = nil }
         guard TrueCloseLogic.shouldQuit(windowCount: count, hadStandardWindow: w.hadStandardWindow, bundleID: app.bundleIdentifier,
                                         excluded: excluded, isHidden: app.isHidden, isTerminated: app.isTerminated,
                                         ownBundleID: Bundle.main.bundleIdentifier) else { return }
         w.hadStandardWindow = false // asked once; a new standard window re-arms it
         Log.write("trueClose: chiudo \(app.bundleIdentifier ?? String(pid))")
         app.terminate() // polite quit: apps with unsaved documents show their own save prompt
+    }
+
+    /// Normal-layer, reasonably sized windows of `pid` on any Space (bounds and pid need no Screen Recording permission).
+    static func windowServerHasWindows(pid: pid_t) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return true } // can't tell: don't quit
+        return list.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+            return (b["Width"] ?? 0) >= 100 && (b["Height"] ?? 0) >= 100
+        }
     }
 
     static var excluded: [String] {

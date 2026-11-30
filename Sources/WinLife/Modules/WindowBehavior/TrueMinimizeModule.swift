@@ -23,6 +23,9 @@ final class TrueMinimizeModule: WinLifeModule {
     func stop() {
         guard active else { return }
         active = false
+        // Restore the Dock only when the user turns the module off. When WinLife merely quits (module still
+        // enabled), leave the setting on: restoring it would restart the Dock at every quit and again at launch.
+        guard !ModuleRegistry.shared.isEnabled(self) else { return }
         queue.async { TrueMinimizeDock.applyStop() }
     }
 
