@@ -20,6 +20,10 @@ final class ClipboardModule: WinLifeModule {
     private var panel: ClipboardPanelController?
     private var statusItem: PopoverStatusItem?
     private let popoverModel = ClipboardPanelModel()
+    func popoverPreview() -> AnyView? {
+        popoverModel.reset()
+        return AnyView(ClipboardListView(model: popoverModel).frame(width: 360, height: 440))
+    }
     private var defaultsObserver: NSObjectProtocol?
     private var appObserver: NSObjectProtocol?
     /// Last app that was frontmost and is not WinLife (for "add frontmost app" in Settings).

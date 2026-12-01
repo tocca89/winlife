@@ -10,6 +10,7 @@ final class CaffeinateModule: WinLifeModule {
     let inspiredBy = "Amphetamine"
 
     private let controller = CaffeinateController()
+    func popoverPreview() -> AnyView? { AnyView(CaffeinatePopoverView(controller: controller, close: {})) }
 
     func start() { controller.activate() }
     func stop() { controller.deactivate() }

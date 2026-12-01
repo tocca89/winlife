@@ -26,12 +26,15 @@ protocol WinLifeModule: AnyObject {
     func menuItems() -> [NSMenuItem]
     /// The module's page in Settings (below the shared header with the on/off switch).
     func settingsView() -> AnyView
+    /// The content of the module's menu bar popover, for the `--preview-popover <id>` screenshot hook.
+    func popoverPreview() -> AnyView?
 }
 
 extension WinLifeModule {
     var permissions: [Permission] { [] }
     var enabledByDefault: Bool { true }
     func menuItems() -> [NSMenuItem] { [] }
+    func popoverPreview() -> AnyView? { nil }
 }
 
 /// Owns the module list and their on/off state.

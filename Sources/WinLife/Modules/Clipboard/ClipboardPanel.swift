@@ -161,8 +161,8 @@ struct ClipboardListView: View {
         @Bindable var model = model
         VStack(spacing: 0) {
             SearchField(text: $model.query, placeholder: L("Cerca nella cronologia"))
-                .frame(height: 22)
-                .padding(10)
+                .frame(height: 24)
+                .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)
             Divider()
             let visible = model.visible
             if visible.isEmpty {
@@ -197,12 +197,12 @@ struct ClipboardListView: View {
                 Text(L("%d elementi", model.items.count)).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button(L("Svuota cronologia")) { model.clear() }
-                    .buttonStyle(.borderless).font(.caption)
+                    .glassButton().controlSize(.small)
                     .disabled(!model.items.contains { !$0.pinned })
                 Button { model.openSettings() } label: { Image(systemName: "gearshape") }
-                    .buttonStyle(.borderless).help(L("Impostazioni"))
+                    .glassButton().controlSize(.small).help(L("Impostazioni"))
             }
-            .padding(.horizontal, 10).padding(.vertical, 6)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .help(L("↵ incolla   ⌘1–9 scelta rapida   ⌘P fissa   ⌘⌫ elimina   esc chiudi"))
         }
         .onChange(of: model.query) { _, _ in model.selection = 0 }
@@ -224,9 +224,9 @@ struct ClipRow: View {
     var body: some View {
         HStack(spacing: 8) {
             if let icon = AppIcons.icon(for: item.sourceApp) {
-                Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+                Image(nsImage: icon).resizable().frame(width: 22, height: 22)
             } else {
-                Image(systemName: "doc.text").frame(width: 18, height: 18).foregroundStyle(.secondary)
+                Image(systemName: "doc.text").frame(width: 22, height: 22).foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(Self.preview(item.text)).lineLimit(2).truncationMode(.tail).font(.system(size: 12.5))
@@ -243,9 +243,9 @@ struct ClipRow: View {
                 Text("⌘\(index + 1)").font(.caption).foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Color.accentColor.opacity(0.25)
-                                                           : hovered ? Color.primary.opacity(0.08) : .clear))
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(selected ? Color.accentColor.opacity(0.28) : hovered ? Color.primary.opacity(0.08) : .clear))
         .contentShape(Rectangle())
         .contextMenu { actions }
     }

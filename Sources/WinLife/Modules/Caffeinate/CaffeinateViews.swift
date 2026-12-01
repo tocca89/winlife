@@ -10,34 +10,45 @@ struct CaffeinatePopoverView: View {
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
 
     var body: some View {
-        VStack(spacing: 14) {
-            header
-            Divider()
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L("Per quanto tempo")).font(.caption).foregroundStyle(.secondary)
-                LazyVGrid(columns: columns, spacing: 6) {
-                    ForEach(SessionPlanner.presets, id: \.self) { s in
-                        Button(SessionPlanner.shortLabel(s)) { start(.duration(s)) }
-                            .frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: GlassMetrics.spacing) {
+            GlassHeader(symbol: controller.isActive ? "cup.and.saucer.fill" : "cup.and.saucer", tint: .orange,
+                        title: controller.title,
+                        subtitle: controller.remainingText.map { L("Rimangono %@", $0) } ?? controller.detail,
+                        active: controller.isActive, action: { controller.toggleIndefinite() })
+                .help(controller.isActive ? L("Disattiva") : L("Attiva senza limite di tempo"))
+
+            VStack(alignment: .leading, spacing: 8) {
+                GlassSectionLabel(L("Per quanto tempo"))
+                GlassGroup(spacing: 6) {
+                    LazyVGrid(columns: columns, spacing: 6) {
+                        ForEach(SessionPlanner.presets, id: \.self) { s in
+                            Button { start(.duration(s)) } label: {
+                                Text(SessionPlanner.shortLabel(s)).frame(maxWidth: .infinity)
+                            }
+                            .glassButton()
+                        }
                     }
                 }
                 HStack(spacing: 6) {
                     TextField("", value: $controller.customAmount, format: .number)
-                        .textFieldStyle(.roundedBorder).labelsHidden().multilineTextAlignment(.trailing).frame(width: 52)
+                        .textFieldStyle(.roundedBorder).labelsHidden().multilineTextAlignment(.trailing).frame(width: 56)
                     Picker("", selection: $controller.customInHours) {
                         Text(L("minuti")).tag(false)
                         Text(L("ore")).tag(true)
                     }
                     .labelsHidden().fixedSize()
                     Spacer(minLength: 0)
-                    Button(L("Personalizzata")) {
+                    Button(L("Avvia")) {
                         let n = max(1, min(controller.customAmount, 10_000))
                         start(.duration(TimeInterval(n) * (controller.customInHours ? 3600 : 60)))
                     }
+                    .glassButton(prominent: true, tint: .orange)
                 }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L("Fino alle…")).font(.caption).foregroundStyle(.secondary)
+            .glassCard()
+
+            VStack(alignment: .leading, spacing: 8) {
+                GlassSectionLabel(L("Fino alle…"))
                 HStack(spacing: 6) {
                     DatePicker("", selection: $controller.untilTime, displayedComponents: .hourAndMinute).labelsHidden()
                     Spacer(minLength: 0)
@@ -45,10 +56,14 @@ struct CaffeinatePopoverView: View {
                         let c = Calendar.current.dateComponents([.hour, .minute], from: controller.untilTime)
                         start(.untilTime(hour: c.hour ?? 0, minute: c.minute ?? 0))
                     }
+                    .glassButton(prominent: true, tint: .orange)
                 }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L("Finché è aperta un'app…")).font(.caption).foregroundStyle(.secondary)
+            .glassCard()
+
+            HStack {
+                GlassSectionLabel(L("Finché è aperta un'app…"))
+                Spacer(minLength: 6)
                 Menu(L("Scegli app")) {
                     let apps = CaffeinateController.runningApps()
                     ForEach(apps, id: \.bundleID) { a in
@@ -57,42 +72,17 @@ struct CaffeinatePopoverView: View {
                 }
                 .fixedSize()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Divider()
-            Toggle(L("Lascia spegnere lo schermo"), isOn: $controller.allowDisplaySleep)
-                .toggleStyle(.checkbox)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(L("Clic sull'icona con ⌥ per attivare o disattivare subito."))
-                .font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .controlSize(.small)
-        .padding(16)
-        .frame(width: 300)
-    }
+            .glassCard()
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Button {
-                controller.toggleIndefinite()
-            } label: {
-                Image(systemName: controller.isActive ? "cup.and.saucer.fill" : "cup.and.saucer")
-                    .font(.system(size: 26))
-                    .foregroundStyle(controller.isActive ? Color.white : Color.secondary)
-                    .frame(width: 58, height: 58)
-                    .background(Circle().fill(controller.isActive ? Color.accentColor : Color.secondary.opacity(0.18)))
+            VStack(alignment: .leading, spacing: 6) {
+                GlassToggleRow(title: L("Lascia spegnere lo schermo"), symbol: "display", isOn: $controller.allowDisplaySleep)
+                Text(L("Clic sull'icona con ⌥ per attivare o disattivare subito."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(.plain)
-            .help(controller.isActive ? L("Disattiva") : L("Attiva senza limite di tempo"))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(controller.title).font(.headline)
-                if let d = controller.detail { Text(d).font(.callout).foregroundStyle(.secondary) }
-                if let r = controller.remainingText {
-                    Text(L("Rimangono %@", r)).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 0)
+            .glassCard()
         }
+        .padding(GlassMetrics.popoverPadding)
+        .frame(width: 310)
     }
 
     private func start(_ kind: SessionKind) {

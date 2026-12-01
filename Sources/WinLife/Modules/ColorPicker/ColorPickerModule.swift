@@ -18,6 +18,9 @@ final class ColorPickerModule: WinLifeModule {
 
     private var window: NSWindow?
     private var statusItem: PopoverStatusItem?
+    func popoverPreview() -> AnyView? {
+        AnyView(ColorPickerWindowView(model: .shared, pickAction: {}, openSettings: {}))
+    }
     private var defaultsObserver: NSObjectProtocol?
 
     func start() {
@@ -28,8 +31,9 @@ final class ColorPickerModule: WinLifeModule {
             let host = NSHostingController(rootView: ColorPickerWindowView(
                 model: .shared, pickAction: { [weak self] in self?.pickFromPopover() },
                 openSettings: { [weak self] in self?.statusItem?.close(); SettingsWindow.shared.show(module: "colorPicker") }))
+            host.sizingOptions = [.preferredContentSize] // the popover follows the content (no empty space)
             statusItem = PopoverStatusItem(id: "colorPicker", symbol: "eyedropper", label: L("Selettore colore"),
-                                           size: NSSize(width: 360, height: 560), content: host)
+                                           size: NSSize(width: 360, height: 320), content: host)
         }
         syncStatusItem()
         defaultsObserver = NotificationCenter.default.addMainObserver(forName: UserDefaults.didChangeNotification) { [weak self] _ in
@@ -177,27 +181,30 @@ struct ColorPickerWindowView: View {
     var openSettings: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: GlassMetrics.spacing) {
             HStack(spacing: 14) {
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .fill(model.current.map { Color(red: $0.r, green: $0.g, blue: $0.b) } ?? Color.secondary.opacity(0.15))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.15)))
-                    .frame(width: 96, height: 96)
-                VStack(alignment: .leading, spacing: 8) {
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+                    .frame(width: 88, height: 88)
+                VStack(alignment: .leading, spacing: 6) {
                     Text(model.current.map { model.text(.hex, for: $0) } ?? L("Nessun colore"))
-                        .font(.system(.title2, design: .monospaced))
+                        .font(.system(size: 20, weight: .semibold, design: .monospaced))
                     Text(model.current.map { model.text(.rgb, for: $0) } ?? L("Preleva un colore dallo schermo"))
                         .font(.caption).foregroundStyle(.secondary)
-                    HStack {
-                        Button(L("Preleva colore"), action: pickAction)
+                    HStack(spacing: 8) {
+                        Button(action: pickAction) { Label(L("Preleva colore"), systemImage: "eyedropper") }
                             .keyboardShortcut(.defaultAction)
+                            .glassButton(prominent: true)
                         ColorPicker(L("Regola"), selection: adjustBinding, supportsOpacity: false)
                             .labelsHidden().help(L("Regola il colore a mano"))
                     }
                 }
             }
+            .glassCard()
+
             if let c = model.current {
-                VStack(spacing: 6) {
+                VStack(spacing: 4) {
                     ForEach(ColorFormat.allCases) { f in
                         let t = model.text(f, for: c)
                         HStack {
@@ -207,39 +214,43 @@ struct ColorPickerWindowView: View {
                             Button { model.copy(t) } label: { Image(systemName: "doc.on.doc") }
                                 .buttonStyle(.borderless).help(L("Copia"))
                         }
+                        .font(.callout)
                     }
                 }
+                .glassCard()
             }
-            Divider()
-            HStack {
-                Text(L("Cronologia")).font(.headline)
-                Spacer()
-                Button(action: openSettings) { Image(systemName: "gearshape") }
-                    .buttonStyle(.borderless).help(L("Impostazioni"))
-            }
-            if model.history.isEmpty {
-                Text(L("I colori scelti compariranno qui.")).font(.caption).foregroundStyle(.secondary)
-            } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 6), count: 10), spacing: 6) {
-                    ForEach(model.history, id: \.self) { hex in
-                        if let c = ColorValue(hex: hex) {
-                            RoundedRectangle(cornerRadius: 5)
-                                .fill(Color(red: c.r, green: c.g, blue: c.b))
-                                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.primary.opacity(0.2)))
-                                .frame(width: 28, height: 28)
-                                .help(hex)
-                                .onTapGesture { model.select(c, addToHistory: false) }
-                                .contextMenu {
-                                    Button(L("Copia hex")) { model.copy(hex) }
-                                    Button(L("Elimina"), role: .destructive) { model.remove(hex) }
-                                }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    GlassSectionLabel(L("Cronologia"))
+                    Spacer()
+                    Button(action: openSettings) { Image(systemName: "gearshape") }
+                        .buttonStyle(.borderless).help(L("Impostazioni"))
+                }
+                if model.history.isEmpty {
+                    Text(L("I colori scelti compariranno qui.")).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(26), spacing: 6), count: 10), alignment: .leading, spacing: 6) {
+                        ForEach(model.history, id: \.self) { hex in
+                            if let c = ColorValue(hex: hex) {
+                                Circle()
+                                    .fill(Color(red: c.r, green: c.g, blue: c.b))
+                                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.18)))
+                                    .frame(width: 26, height: 26)
+                                    .help(hex)
+                                    .onTapGesture { model.select(c, addToHistory: false) }
+                                    .contextMenu {
+                                        Button(L("Copia hex")) { model.copy(hex) }
+                                        Button(L("Elimina"), role: .destructive) { model.remove(hex) }
+                                    }
+                            }
                         }
                     }
                 }
             }
-            Spacer(minLength: 0)
+            .glassCard()
         }
-        .padding(16)
+        .padding(GlassMetrics.popoverPadding)
         .frame(width: 360)
     }
 

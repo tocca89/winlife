@@ -62,6 +62,7 @@ final class BatteryModule: WinLifeModule {
     var enabledByDefault: Bool { false }
 
     let model = BatteryModel()
+    func popoverPreview() -> AnyView? { AnyView(BatteryPopoverView(module: self)) }
     let helper = HelperClient()
     private let native = NativeChargeLimit()
     private var smc: SMCConnection?
@@ -434,6 +435,9 @@ final class BatteryModule: WinLifeModule {
         popover = p
         tick()
         p.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        // Active window: tinted glass and controls look (and respond) as active from the first click.
+        NSApp.activate(ignoringOtherApps: true)
+        p.contentViewController?.view.window?.makeKey()
     }
 
     func openSettings() {

@@ -12,6 +12,7 @@ final class SystemMonitorModule: WinLifeModule {
     static let history = 60
 
     private let model = SystemMonitorModel()
+    func popoverPreview() -> AnyView? { AnyView(SystemMonitorPopoverView(model: model)) }
     private let thermal = ThermalSensor()
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
@@ -113,6 +114,9 @@ final class SystemMonitorModule: WinLifeModule {
         model.popoverOpen = true
         refreshProcesses()
         p.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        // Active window: tinted glass and controls look (and respond) as active from the first click.
+        NSApp.activate(ignoringOtherApps: true)
+        p.contentViewController?.view.window?.makeKey()
     }
 
     private lazy var popoverDelegate = PopoverCloseDelegate { [weak self] in
@@ -150,50 +154,53 @@ struct SystemMonitorPopoverView: View {
     let model: SystemMonitorModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("CPU").font(.headline)
-                    Spacer()
-                    Text(MonitorFormat.percent(model.cpu.total)).font(.headline).monospacedDigit()
-                }
-                Text(L("Utente %@ · Sistema %@", MonitorFormat.percent(model.cpu.user), MonitorFormat.percent(model.cpu.system)))
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                HistoryGraph(values: model.cpuHistory.items, capacity: SystemMonitorModule.history)
-                    .frame(height: 48)
+        VStack(alignment: .leading, spacing: GlassMetrics.spacing) {
+            GlassHeader(symbol: "cpu", tint: .blue, title: "CPU",
+                        subtitle: L("Utente %@ · Sistema %@", MonitorFormat.percent(model.cpu.user), MonitorFormat.percent(model.cpu.system))) {
+                Text(MonitorFormat.percent(model.cpu.total))
+                    .font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
             }
-            Divider()
-            VStack(alignment: .leading, spacing: 4) {
+            HistoryGraph(values: model.cpuHistory.items, capacity: SystemMonitorModule.history)
+                .frame(height: 56)
+                .glassCard(padding: 8)
+
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("RAM").font(.headline)
+                    Label("RAM", systemImage: "memorychip").font(.callout.weight(.semibold))
                     Spacer()
-                    Text(MonitorFormat.percent(model.memory.percent)).font(.headline).monospacedDigit()
+                    Text(MonitorFormat.percent(model.memory.percent)).font(.callout.weight(.semibold)).monospacedDigit()
                 }
-                ProgressView(value: model.memory.percent, total: 100)
+                GlassMeter(fraction: model.memory.percent / 100,
+                           tint: model.memory.percent > 85 ? .red : model.memory.percent > 70 ? .orange : .green)
                 Text("\(MonitorFormat.gigabytes(model.memory.used)) / \(MonitorFormat.gigabytes(model.memory.total))")
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
-            Divider()
+            .glassCard()
+
             HStack {
-                Text(L("Temperatura")).font(.headline)
+                Label(L("Temperatura"), systemImage: "thermometer.medium").font(.callout.weight(.semibold))
                 Spacer()
-                Text(model.temperature.map { String(format: "%.0f °C", $0) } ?? "—").monospacedDigit()
+                Text(model.temperature.map { String(format: "%.0f °C", $0) } ?? "—").font(.callout).monospacedDigit()
             }
+            .glassCard()
+
             if !model.processes.isEmpty {
-                Divider()
-                Text(L("Processi principali")).font(.headline)
-                ForEach(model.processes) { p in
-                    HStack {
-                        Text(p.name).lineLimit(1).truncationMode(.tail)
-                        Spacer()
-                        Text(String(format: "%.1f%%", p.cpu)).monospacedDigit().foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    GlassSectionLabel(L("Processi principali"))
+                    ForEach(model.processes) { p in
+                        HStack {
+                            Text(p.name).lineLimit(1).truncationMode(.tail)
+                            Spacer()
+                            Text(String(format: "%.1f%%", p.cpu)).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        .font(.callout)
                     }
-                    .font(.callout)
                 }
+                .glassCard()
             }
         }
-        .padding(14)
-        .frame(width: 280)
+        .padding(GlassMetrics.popoverPadding)
+        .frame(width: 290)
     }
 }
 
@@ -203,8 +210,9 @@ struct HistoryGraph: View {
 
     var body: some View {
         Canvas { ctx, size in
-            let bg = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 4)
-            ctx.fill(bg, with: .color(.secondary.opacity(0.12)))
+            let bg = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 10)
+            ctx.fill(bg, with: .color(.secondary.opacity(0.08)))
+            ctx.clip(to: bg)
             guard values.count > 1 else { return }
             let step = size.width / CGFloat(capacity - 1)
             let x0 = size.width - step * CGFloat(values.count - 1)

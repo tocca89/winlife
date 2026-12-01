@@ -47,8 +47,12 @@ extension NSStatusBar {
     static func winLifeItem(_ id: String, length: CGFloat) -> NSStatusItem {
         let item = NSStatusBar.system.statusItem(withLength: length)
         item.autosaveName = "WinLife." + id
+        winLifeItems.setObject(item, forKey: id as NSString)
         return item
     }
+
+    /// Live WinLife icons by id (weak), for the `--popover <id>` test hook.
+    static let winLifeItems = NSMapTable<NSString, NSStatusItem>.strongToWeakObjects()
 
     /// Removes the icon but keeps where the user put it: removeStatusItem can drop the saved position, and
     /// modules remove their icons on quit and when switched off.

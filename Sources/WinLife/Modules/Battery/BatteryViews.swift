@@ -19,53 +19,68 @@ struct BatteryPopoverView: View {
 
     var body: some View {
         let m = module.model
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                Text("\(m.info.soc)%").font(.system(size: 36, weight: .semibold, design: .rounded)).monospacedDigit()
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(m.controlling ? (m.decision?.activity ?? .onBattery).title : L("Controllo sospeso")).font(.headline)
-                    Text(m.info.pluggedIn ? L("Alimentatore collegato") : L("A batteria"))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: GlassMetrics.spacing) {
+            GlassHeader(symbol: Self.symbol(m.info), tint: m.info.pluggedIn ? .green : .accentColor,
+                        title: m.controlling ? (m.decision?.activity ?? .onBattery).title : L("Controllo sospeso"),
+                        subtitle: m.info.pluggedIn ? L("Alimentatore collegato") : L("A batteria")) {
+                Text("\(m.info.soc)%").font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
             }
             BatteryWarnings(model: m)
-            Divider()
-            VStack(alignment: .leading, spacing: 4) {
+
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text(L("Limite di carica"))
+                    GlassSectionLabel(L("Limite di carica"))
                     Spacer()
-                    Text("\(limit) %").monospacedDigit().foregroundStyle(.secondary)
+                    Text("\(limit) %").font(.callout.weight(.semibold)).monospacedDigit()
                 }
                 Slider(value: Binding(get: { Double(limit) }, set: { limit = Int($0.rounded()) }),
-                       in: Double(BatterySettings.limitRange.lowerBound)...Double(BatterySettings.limitRange.upperBound), step: 1)
+                       in: Double(BatterySettings.limitRange.lowerBound)...Double(BatterySettings.limitRange.upperBound))
+                    .controlSize(.small)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle(L("Sailing Mode"), isOn: $sailing)
-                Toggle(L("Protezione calore"), isOn: $heat)
-                Toggle(L("Scarica fino al limite"), isOn: $discharge)
+            .glassCard()
+
+            VStack(spacing: 8) {
+                GlassToggleRow(title: L("Sailing Mode"), symbol: "sailboat", isOn: $sailing)
+                GlassToggleRow(title: L("Protezione calore"), symbol: "thermometer.medium", isOn: $heat)
+                GlassToggleRow(title: L("Scarica fino al limite"), symbol: "arrow.down.to.line", isOn: $discharge)
             }
-            .toggleStyle(.checkbox)
-            HStack {
-                if m.state.topUp {
-                    Button(L("Annulla carica al 100 %")) { module.setTopUp(false) }
-                } else {
-                    Button(L("Carica al 100 % adesso")) { module.setTopUp(true) }
+            .glassCard()
+
+            GlassGroup {
+                HStack(spacing: 8) {
+                    if m.state.topUp {
+                        Button(L("Annulla carica al 100 %")) { module.setTopUp(false) }.glassButton()
+                    } else {
+                        Button(L("Carica al 100 % adesso")) { module.setTopUp(true) }.glassButton(prominent: true, tint: .green)
+                    }
+                    if m.state.calibration != nil {
+                        Button(L("Annulla calibrazione")) { module.cancelCalibration() }.glassButton()
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer()
-                if m.state.calibration != nil {
-                    Button(L("Annulla calibrazione")) { module.cancelCalibration() }
-                }
             }
-            Divider()
-            BatteryHealthGrid(info: m.info)
+
+            BatteryHealthGrid(info: m.info).glassCard()
+
             HStack {
                 Spacer()
-                Button(L("Impostazioni…")) { module.openSettings() }
+                Button { module.openSettings() } label: { Label(L("Impostazioni…"), systemImage: "gearshape") }
+                    .glassButton()
             }
         }
-        .padding(14)
-        .frame(width: 300)
+        .padding(GlassMetrics.popoverPadding)
+        .frame(width: 310)
+    }
+
+    static func symbol(_ info: BatteryInfo) -> String {
+        if info.pluggedIn { return "bolt.fill" }
+        switch info.soc {
+        case ..<13: return "battery.0percent"
+        case ..<38: return "battery.25percent"
+        case ..<63: return "battery.50percent"
+        case ..<88: return "battery.75percent"
+        default: return "battery.100percent"
+        }
     }
 }
 
@@ -98,25 +113,12 @@ struct BatteryHealthGrid: View {
     let info: BatteryInfo
 
     var body: some View {
-        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-            GridRow {
-                Text(L("Cicli")).foregroundStyle(.secondary)
-                Text(info.cycleCount.map(String.init) ?? "—").monospacedDigit()
-            }
-            GridRow {
-                Text(L("Capacità massima")).foregroundStyle(.secondary)
-                Text(info.maxCapacityPercent.map { "\($0) %" } ?? "—").monospacedDigit()
-            }
-            GridRow {
-                Text(L("Temperatura")).foregroundStyle(.secondary)
-                Text(degrees(info.temperature)).monospacedDigit()
-            }
-            GridRow {
-                Text(L("Alimentatore")).foregroundStyle(.secondary)
-                Text(info.pluggedIn ? (info.adapterWatts.map { "\($0) W" } ?? "—") : "—").monospacedDigit()
-            }
+        VStack(spacing: 5) {
+            GlassValueRow(label: L("Cicli"), value: info.cycleCount.map(String.init) ?? "—")
+            GlassValueRow(label: L("Capacità massima"), value: info.maxCapacityPercent.map { "\($0) %" } ?? "—")
+            GlassValueRow(label: L("Temperatura"), value: degrees(info.temperature))
+            GlassValueRow(label: L("Alimentatore"), value: info.pluggedIn ? (info.adapterWatts.map { "\($0) W" } ?? "—") : "—")
         }
-        .font(.callout)
     }
 }
 

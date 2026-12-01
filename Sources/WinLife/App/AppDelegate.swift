@@ -39,6 +39,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             if i + 2 < CommandLine.arguments.count, let z = Double(CommandLine.arguments[i + 2]) { c.setZoom(z) }
         }
+        // WinLife --preview-popover <module id>: shows that module's menu bar popover under the top-right corner of
+        // the main screen (the real icons are drawn by the system and can't be clicked from a script).
+        if let i = CommandLine.arguments.firstIndex(of: "--preview-popover"), i + 1 < CommandLine.arguments.count {
+            let id = CommandLine.arguments[i + 1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { PopoverPreview.show(id) }
+        }
         // WinLife --open-settings <module id|general>: opens that Settings page at launch (testing, screenshots)
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--open-settings"), i + 1 < args.count {
@@ -66,9 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for m in registry.all where registry.running.contains(m.id) {
             let items = m.menuItems()
             guard !items.isEmpty else { continue }
-            let header = NSMenuItem(title: m.title, action: nil, keyEquivalent: "")
-            header.isEnabled = false
-            menu.addItem(header)
+            menu.addItem(NSMenuItem.sectionHeader(title: m.title))
             items.forEach(menu.addItem)
             menu.addItem(.separator())
         }
@@ -76,11 +80,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(MenuAction.item(L("Alcuni moduli aspettano un permesso…")) { SettingsWindow.shared.show() })
             menu.addItem(.separator())
         }
-        menu.addItem(MenuAction.item(L("Impostazioni…"), key: ",", modifiers: .command) { SettingsWindow.shared.show() })
-        menu.addItem(MenuAction.item(L("Controlla aggiornamenti…")) { Updater.check(userInitiated: true) })
-        menu.addItem(MenuAction.item(L("Informazioni su WinLife")) { [weak self] in self?.showAbout() })
+        func icon(_ item: NSMenuItem, _ symbol: String) -> NSMenuItem {
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            return item
+        }
+        menu.addItem(icon(MenuAction.item(L("Impostazioni…"), key: ",", modifiers: .command) { SettingsWindow.shared.show() }, "gearshape"))
+        menu.addItem(icon(MenuAction.item(L("Controlla aggiornamenti…")) { Updater.check(userInitiated: true) }, "arrow.triangle.2.circlepath"))
+        menu.addItem(icon(MenuAction.item(L("Informazioni su WinLife")) { [weak self] in self?.showAbout() }, "info.circle"))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: L("Esci da WinLife"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(icon(NSMenuItem(title: L("Esci da WinLife"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"), "power"))
     }
 
     func showAbout() {
