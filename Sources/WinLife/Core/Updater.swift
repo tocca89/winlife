@@ -265,7 +265,8 @@ struct AboutView: View {
         VStack(spacing: 10) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
             Text("WinLife").font(.system(size: 26, weight: .bold))
-            Text(L("Trascina. Tocca. Fatto.")).foregroundStyle(.secondary)
+            Text(L("Undici utility per Mac. Un'unica app nella barra dei menu."))
+                .multilineTextAlignment(.center).foregroundStyle(.secondary)
             Text(L("Versione %@", Updater.currentVersion)).font(.callout).foregroundStyle(.secondary)
 
             HStack(spacing: 4) {

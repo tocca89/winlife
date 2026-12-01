@@ -531,7 +531,7 @@ nonisolated private let translations: [String: [String]] = [
     "WinLife è aggiornato": ["WinLife is up to date", "WinLife está actualizado", "WinLife est à jour", "WinLife ist aktuell", "O WinLife está atualizado"],
     "Stai usando l'ultima versione (%@).": ["You’re using the latest version (%@).", "Estás usando la última versión (%@).", "Vous utilisez la dernière version (%@).", "Du verwendest die neueste Version (%@).", "Você está usando a versão mais recente (%@)."],
     "Impossibile controllare gli aggiornamenti": ["Couldn’t check for updates", "No se pudieron buscar actualizaciones", "Impossible de rechercher les mises à jour", "Suche nach Updates fehlgeschlagen", "Não foi possível verificar atualizações"],
-    "Trascina. Tocca. Fatto.": ["Drag. Tap. Done.", "Arrastra. Toca. Listo.", "Glissez. Touchez. C’est fait.", "Ziehen. Tippen. Fertig.", "Arraste. Toque. Pronto."],
+    "Undici utility per Mac. Un'unica app nella barra dei menu.": ["Eleven Mac utilities. One menu bar app.", "Once utilidades para Mac. Una sola app en la barra de menús.", "Onze utilitaires pour Mac. Une seule app dans la barre des menus.", "Elf Mac-Werkzeuge. Eine einzige App in der Menüleiste.", "Onze utilitários para Mac. Um único app na barra de menus."],
     "Versione %@": ["Version %@", "Versión %@", "Version %@", "Version %@", "Versão %@"],
     "Creato da": ["Made by", "Creado por", "Créé par", "Erstellt von", "Criado por"],
     "Codice sorgente": ["Source Code", "Código fuente", "Code source", "Quellcode", "Código-fonte"],
