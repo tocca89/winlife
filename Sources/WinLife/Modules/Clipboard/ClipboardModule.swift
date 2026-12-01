@@ -128,7 +128,21 @@ final class ClipboardModule: WinLifeModule {
         if want, !s.isInstalled { s.install() } else if !want, s.isInstalled { s.remove() }
     }
 
+    /// Asks first (every entry point: popover, menu, Settings); pinned items always stay.
     func clearHistory() {
+        let count = history.items.filter { !$0.pinned }.count
+        guard count > 0 else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L("Svuotare la cronologia degli appunti?")
+        alert.informativeText = count == 1
+            ? L("Verrà eliminato 1 elemento. Gli elementi fissati restano. Non si può annullare.")
+            : L("Verranno eliminati %d elementi. Gli elementi fissati restano. Non si può annullare.", count)
+        let clear = alert.addButton(withTitle: L("Svuota"))
+        clear.hasDestructiveAction = true
+        alert.addButton(withTitle: L("Annulla"))
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
         history.clearUnpinned()
         flushSave()
         refreshUI()
