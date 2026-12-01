@@ -90,6 +90,7 @@ nonisolated enum Catalog {
         case .pdf: return DocOps.pdfConvertItems()
         case .document: return DocOps.docConvertItems()
         case .table: return TextOps.tableItems()
+        case .spreadsheet: return SpreadsheetOps.convertItems()
         case .xml: return XMLOps.convertItems()
         case .subtitle: return TextOps.subtitleItems()
         case .archive: return ArchiveOps.convertItems()

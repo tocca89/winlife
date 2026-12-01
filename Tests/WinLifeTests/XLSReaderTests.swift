@@ -300,16 +300,16 @@ private func message(_ bytes: [UInt8]) -> String? {
 
 @Test func xlsRejectsEncryptedAndOldFormats() {
     let pass = Fix.workbook(globals: Fix.rec(0x002F, [0, 0]) + Fix.globals(), sheets: [("S", 0, Fix.sheet2())])
-    #expect(message(Fix.cfb(pass)) == "File .xls protetto da password")
+    #expect(message(Fix.cfb(pass)) == L("File .xls protetto da password"))
     let biff5 = Fix.bof(5, version: 0x0500) + Fix.eof
-    #expect(message(Fix.cfb(biff5))?.contains("non supportato") == true)
-    #expect(message(Fix.cfb(Fix.mainWorkbook(), name: "Book"))?.contains("non supportato") == true)
-    #expect(message(Fix.cfb(Fix.mainWorkbook(), name: "EncryptedPackage")) == "File .xls protetto da password")
+    #expect(message(Fix.cfb(biff5)) == XLSReader.tooOld.localizedDescription)
+    #expect(message(Fix.cfb(Fix.mainWorkbook(), name: "Book")) == XLSReader.tooOld.localizedDescription)
+    #expect(message(Fix.cfb(Fix.mainWorkbook(), name: "EncryptedPackage")) == L("File .xls protetto da password"))
     #expect(message([0x50, 0x4B, 3, 4] + [UInt8](repeating: 0, count: 600))?.contains(".xlsx") == true)
 }
 
 @Test func xlsMalformedInputThrows() {
-    let corrupt = "File .xls non valido o danneggiato"
+    let corrupt = L("File .xls non valido o danneggiato")
     let good = Fix.cfb(Fix.mainWorkbook(pad: 6000))
     #expect(message([]) == corrupt)
     #expect(message(Array("not a spreadsheet at all".utf8)) == corrupt)

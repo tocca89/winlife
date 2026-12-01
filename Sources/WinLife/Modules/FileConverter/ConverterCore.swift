@@ -43,7 +43,7 @@ nonisolated enum Prefs {
 
 // MARK: - File classification
 
-nonisolated enum FileCategory { case image, audio, video, pdf, document, table, xml, subtitle, archive, folder, other }
+nonisolated enum FileCategory { case image, audio, video, pdf, document, table, spreadsheet, xml, subtitle, archive, folder, other }
 
 nonisolated enum FileKinds {
     static let image: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp", "avif",
@@ -52,6 +52,7 @@ nonisolated enum FileKinds {
     static let video: Set<String> = ["mp4", "mov", "m4v", "mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "3gp", "ts", "mts", "m2ts", "ogv"]
     static let document: Set<String> = ["docx", "doc", "rtf", "rtfd", "odt", "html", "htm", "txt", "text", "md", "markdown", "webarchive"]
     static let table: Set<String> = ["csv", "tsv"]
+    static let spreadsheet: Set<String> = SpreadsheetFormat.extensions
     static let xml: Set<String> = ["xml", "rss", "atom", "gpx", "kml", "xlf", "xliff"]
     static let subtitle: Set<String> = ["srt", "vtt"]
     static let archive: Set<String> = ["zip", "tar", "gz", "tgz", "bz2", "tbz", "xz", "txz", "rar", "7z"]
@@ -70,6 +71,7 @@ nonisolated enum FileKinds {
         if video.contains(e) { return .video }
         if document.contains(e) { return .document }
         if table.contains(e) { return .table }
+        if spreadsheet.contains(e) { return .spreadsheet }
         if xml.contains(e) { return .xml }
         if subtitle.contains(e) { return .subtitle }
         if archive.contains(e) { return .archive }
