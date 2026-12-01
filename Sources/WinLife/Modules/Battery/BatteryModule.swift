@@ -94,7 +94,7 @@ final class BatteryModule: WinLifeModule {
         smc = SMCConnection()
         model.smcKeys = smc?.available(ChargeControl.probeKeys) ?? []
         model.state = Self.loadState()
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let item = NSStatusBar.winLifeItem("battery", length: NSStatusItem.variableLength)
         item.button?.target = self
         item.button?.action = #selector(togglePopover(_:))
         item.button?.imagePosition = .imageLeading
@@ -138,7 +138,7 @@ final class BatteryModule: WinLifeModule {
         observers = []
         popover?.close()
         popover = nil
-        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+        if let statusItem { NSStatusBar.removeWinLifeItem(statusItem) }
         statusItem = nil
         helper.invalidate()
         smc = nil

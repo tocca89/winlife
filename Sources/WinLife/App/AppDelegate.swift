@@ -13,7 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         UserDefaults.standard.register(defaults: ["autoUpdate": false, "firstLaunchDone": false])
         buildMainMenu()
 
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = NSStatusBar.winLifeItem("main", length: NSStatusItem.squareLength)
         statusItem.button?.image = Self.statusIcon()
         statusItem.button?.toolTip = "WinLife"
         let menu = NSMenu()

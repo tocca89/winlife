@@ -109,7 +109,7 @@ final class ClipboardModule: WinLifeModule {
             popoverModel.previousApp = { [weak self] in self?.statusItem?.previousApp }
             popoverModel.closeUI = { [weak self] in self?.statusItem?.close() }
             let host = NSHostingController(rootView: ClipboardListView(model: popoverModel))
-            let s = PopoverStatusItem(symbol: "doc.on.clipboard", label: L("Cronologia appunti"),
+            let s = PopoverStatusItem(id: "clipboard", symbol: "doc.on.clipboard", label: L("Cronologia appunti"),
                                       size: NSSize(width: 360, height: 440), content: host)
             s.onWillShow = { [weak self] in self?.popoverModel.reset() }
             s.keyHandler = { [weak self] e in self?.popoverModel.handleKey(e) ?? false }

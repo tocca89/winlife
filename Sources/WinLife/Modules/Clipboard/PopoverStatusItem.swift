@@ -8,6 +8,7 @@ final class PopoverStatusItem: NSObject, NSPopoverDelegate {
     private let popover = NSPopover()
     private let symbol: String
     private let label: String
+    private let id: String
     private var dot: NSView?
     private var keyMonitor: Any?
 
@@ -21,7 +22,8 @@ final class PopoverStatusItem: NSObject, NSPopoverDelegate {
     var isInstalled: Bool { item != nil }
     var isShown: Bool { popover.isShown }
 
-    init(symbol: String, label: String, size: NSSize, content: NSViewController) {
+    init(id: String, symbol: String, label: String, size: NSSize, content: NSViewController) {
+        self.id = id
         self.symbol = symbol
         self.label = label
         super.init()
@@ -34,7 +36,7 @@ final class PopoverStatusItem: NSObject, NSPopoverDelegate {
 
     func install() {
         guard item == nil else { return }
-        let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let i = NSStatusBar.winLifeItem(id, length: NSStatusItem.squareLength)
         if let b = i.button {
             let img = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
             img?.isTemplate = true
@@ -50,7 +52,7 @@ final class PopoverStatusItem: NSObject, NSPopoverDelegate {
         close()
         dot?.removeFromSuperview()
         dot = nil
-        if let item { NSStatusBar.system.removeStatusItem(item) }
+        if let item { NSStatusBar.removeWinLifeItem(item) }
         item = nil
     }
 

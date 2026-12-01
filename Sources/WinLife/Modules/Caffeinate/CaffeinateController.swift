@@ -318,7 +318,7 @@ final class CaffeinateStatusItem: NSObject {
 
     func install() {
         guard item == nil else { return }
-        let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let i = NSStatusBar.winLifeItem("caffeinate", length: NSStatusItem.squareLength)
         i.button?.target = self
         i.button?.action = #selector(clicked)
         i.button?.toolTip = label
@@ -328,7 +328,7 @@ final class CaffeinateStatusItem: NSObject {
 
     func remove() {
         close()
-        if let item { NSStatusBar.system.removeStatusItem(item) }
+        if let item { NSStatusBar.removeWinLifeItem(item) }
         item = nil
     }
 

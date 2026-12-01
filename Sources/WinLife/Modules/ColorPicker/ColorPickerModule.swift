@@ -28,7 +28,7 @@ final class ColorPickerModule: WinLifeModule {
             let host = NSHostingController(rootView: ColorPickerWindowView(
                 model: .shared, pickAction: { [weak self] in self?.pickFromPopover() },
                 openSettings: { [weak self] in self?.statusItem?.close(); SettingsWindow.shared.show(module: "colorPicker") }))
-            statusItem = PopoverStatusItem(symbol: "eyedropper", label: L("Selettore colore"),
+            statusItem = PopoverStatusItem(id: "colorPicker", symbol: "eyedropper", label: L("Selettore colore"),
                                            size: NSSize(width: 360, height: 560), content: host)
         }
         syncStatusItem()

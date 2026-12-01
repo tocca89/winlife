@@ -37,3 +37,28 @@ enum WindowPresenter {
         return w
     }
 }
+
+// MARK: - Menu bar icons
+
+extension NSStatusBar {
+    /// A menu bar icon with its own stable autosave name, so each WinLife icon can be ⌘-dragged on its own and
+    /// macOS remembers where it was put. Without a name, macOS saves positions as "Item-0", "Item-1"… in creation
+    /// order, and modules start (or get toggled) in varying order, so icons swapped places after a relaunch.
+    static func winLifeItem(_ id: String, length: CGFloat) -> NSStatusItem {
+        let item = NSStatusBar.system.statusItem(withLength: length)
+        item.autosaveName = "WinLife." + id
+        return item
+    }
+
+    /// Removes the icon but keeps where the user put it: removeStatusItem can drop the saved position, and
+    /// modules remove their icons on quit and when switched off.
+    static func removeWinLifeItem(_ item: NSStatusItem) {
+        let name = item.autosaveName
+        let keys = ["NSStatusItem Preferred Position \(name)", "NSStatusItem Visible \(name)"]
+        let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
+        NSStatusBar.system.removeStatusItem(item)
+        for (k, v) in zip(keys, saved) where v != nil && UserDefaults.standard.object(forKey: k) == nil {
+            UserDefaults.standard.set(v, forKey: k)
+        }
+    }
+}

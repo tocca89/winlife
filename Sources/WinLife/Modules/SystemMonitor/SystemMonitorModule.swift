@@ -30,7 +30,7 @@ final class SystemMonitorModule: WinLifeModule {
 
     func start() {
         guard statusItem == nil else { return }
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let item = NSStatusBar.winLifeItem("systemMonitor", length: NSStatusItem.variableLength)
         item.button?.target = self
         item.button?.action = #selector(togglePopover(_:))
         statusItem = item
@@ -53,7 +53,7 @@ final class SystemMonitorModule: WinLifeModule {
         popover?.close()
         popover = nil
         model.popoverOpen = false
-        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+        if let statusItem { NSStatusBar.removeWinLifeItem(statusItem) }
         statusItem = nil
         prevTicks = nil
     }
