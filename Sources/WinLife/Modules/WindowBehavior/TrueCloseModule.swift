@@ -168,10 +168,13 @@ final class TrueCloseModule: WinLifeModule {
         let onScreen = (windows?.isEmpty == false) && WindowSpaces.hasOnScreenWindow(pid: pid)
         let otherSpace = WindowSpaces.hasWindowOnOtherSpace(pid: pid)
         let count: Int? = windows.map { _ in (minimized || onScreen || otherSpace) ? 1 : 0 }
-        Log.write("trueClose: \(app.bundleIdentifier ?? String(pid)) AX=\(windows.map { String($0.count) } ?? "?") visibili=\(onScreen) ridotte=\(minimized) altraScrivania=\(otherSpace) standard=\(w.hadStandardWindow)")
+        // Menu bar apps (Cap, Loom, Shottr…) live on with no windows: an icon in the menu bar, or a floating panel
+        // (camera bubble, recording controls) that the layer-0 window check above doesn't see.
+        let menuBarPresence = AXMenuBarExtras.hasStatusItem(pid: pid) || WindowSpaces.hasVisibleFloatingWindow(pid: pid)
+        Log.write("trueClose: \(app.bundleIdentifier ?? String(pid)) AX=\(windows.map { String($0.count) } ?? "?") visibili=\(onScreen) ridotte=\(minimized) altraScrivania=\(otherSpace) barraMenu=\(menuBarPresence) standard=\(w.hadStandardWindow)")
         guard TrueCloseLogic.shouldQuit(windowCount: count, hadStandardWindow: w.hadStandardWindow, bundleID: app.bundleIdentifier,
                                         excluded: excluded, isHidden: app.isHidden, isTerminated: app.isTerminated,
-                                        ownBundleID: Bundle.main.bundleIdentifier) else { return }
+                                        ownBundleID: Bundle.main.bundleIdentifier, hasMenuBarPresence: menuBarPresence) else { return }
         w.hadStandardWindow = false // asked once; a new standard window re-arms it
         Log.write("trueClose: chiudo \(app.bundleIdentifier ?? String(pid))")
         app.terminate() // polite quit: apps with unsaved documents show their own save prompt
@@ -206,6 +209,19 @@ enum AXWindowCount {
             guard CFGetTypeID(obj) == AXUIElementGetTypeID() else { return nil }
             return AXWindow(obj as! AXUIElement) // type checked on the line above
         }
+    }
+}
+
+/// Menu bar icons an app owns, read through Accessibility ("AXExtrasMenuBar" is the app's status-item bar).
+enum AXMenuBarExtras {
+    static func hasStatusItem(pid: pid_t) -> Bool {
+        var bar: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), "AXExtrasMenuBar" as CFString, &bar) == .success,
+              let bar, CFGetTypeID(bar) == AXUIElementGetTypeID() else { return false }
+        var children: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(bar as! AXUIElement, "AXChildren" as CFString, &children) == .success, // type checked above
+              let list = children as? [AnyObject] else { return false }
+        return !list.isEmpty
     }
 }
 

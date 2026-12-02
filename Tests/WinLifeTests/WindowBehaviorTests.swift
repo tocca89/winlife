@@ -3,10 +3,13 @@ import Foundation
 @testable import WinLife
 
 private func quit(count: Int? = 0, had: Bool = true, id: String? = "com.foo.app", excluded: [String] = [],
-                  hidden: Bool = false, own: String? = "app.winlife.WinLife") -> Bool {
+                  hidden: Bool = false, own: String? = "app.winlife.WinLife", menuBar: Bool = false) -> Bool {
     TrueCloseLogic.shouldQuit(windowCount: count, hadStandardWindow: had, bundleID: id, excluded: excluded,
-                              isHidden: hidden, ownBundleID: own)
+                              isHidden: hidden, ownBundleID: own, hasMenuBarPresence: menuBar)
 }
+
+@Test func staysForMenuBarApps() { #expect(!quit(menuBar: true)) }
+@Test func quitsAppsWithoutMenuBarPresence() { #expect(quit(menuBar: false)) }
 
 @Test func quitsWhenLastWindowGone() { #expect(quit()) }
 @Test func staysWhenWindowsRemain() { #expect(!quit(count: 1)) }

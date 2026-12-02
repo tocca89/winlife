@@ -34,6 +34,19 @@ nonisolated enum WindowSpaces {
         }
     }
 
+    /// True when `pid` has a reasonably sized floating window on screen (panel, overlay, camera bubble: window layers
+    /// 1…25, above normal windows). Menu bar apps often have only these, never a layer-0 window.
+    static func hasVisibleFloatingWindow(pid: pid_t) -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        return list.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid,
+                  let layer = w[kCGWindowLayer as String] as? Int, (1...25).contains(layer),
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+            return (b["Width"] ?? 0) >= 100 && (b["Height"] ?? 0) >= 100 && (w[kCGWindowAlpha as String] as? Double ?? 1) > 0
+        }
+    }
+
     /// True when `pid` has a normal, reasonably sized window that is not on screen but lives on some Space,
     /// i.e. a window on another desktop.
     static func hasWindowOnOtherSpace(pid: pid_t) -> Bool {

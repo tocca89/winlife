@@ -11,10 +11,13 @@ nonisolated enum TrueCloseLogic {
 
     /// - windowCount: windows the app has right now (minimized ones included); nil if Accessibility didn't answer.
     /// - hadStandardWindow: the app had at least one AXStandardWindow during this session (so a panel closed at launch doesn't count).
+    /// - hasMenuBarPresence: the app has a menu bar icon or a visible floating panel. Menu bar apps (screen recorders,
+    ///   clipboard managers…) keep running with no windows on purpose, so closing their last window must not quit them.
     static func shouldQuit(windowCount: Int?, hadStandardWindow: Bool, bundleID: String?, excluded: [String],
-                           isHidden: Bool, isTerminated: Bool = false, ownBundleID: String? = nil) -> Bool {
+                           isHidden: Bool, isTerminated: Bool = false, ownBundleID: String? = nil,
+                           hasMenuBarPresence: Bool = false) -> Bool {
         guard let windowCount, windowCount == 0 else { return false }
-        guard hadStandardWindow, !isHidden, !isTerminated else { return false }
+        guard hadStandardWindow, !isHidden, !isTerminated, !hasMenuBarPresence else { return false }
         if let bundleID {
             if alwaysExcluded.contains(bundleID) || excluded.contains(bundleID) { return false }
             if let ownBundleID, bundleID == ownBundleID { return false }
