@@ -12,6 +12,9 @@ nonisolated private func _CGSMainConnectionID() -> Int32
 @_silgen_name("CGSCopySpacesForWindows")
 nonisolated private func _CGSCopySpacesForWindows(_ cid: Int32, _ mask: Int32, _ windows: CFArray) -> Unmanaged<CFArray>?
 
+@_silgen_name("CGSCopyManagedDisplaySpaces")
+nonisolated private func _CGSCopyManagedDisplaySpaces(_ cid: Int32) -> Unmanaged<CFArray>?
+
 nonisolated enum WindowSpaces {
     /// kCGSAllSpacesMask: current, other and fullscreen Spaces.
     private static let allSpacesMask: Int32 = 7
@@ -21,6 +24,21 @@ nonisolated enum WindowSpaces {
         let ids = [NSNumber(value: windowID)] as CFArray
         let list = _CGSCopySpacesForWindows(_CGSMainConnectionID(), allSpacesMask, ids)?.takeRetainedValue() as? [NSNumber]
         return list?.map(\.intValue) ?? []
+    }
+
+    /// The Space each display is showing right now (one per display; empty if it can't be read).
+    static func visibleSpaces() -> Set<Int> {
+        guard let displays = _CGSCopyManagedDisplaySpaces(_CGSMainConnectionID())?.takeRetainedValue() as? [[String: Any]]
+        else { return [] }
+        return Set(displays.compactMap { ($0["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? Int })
+    }
+
+    /// An off-screen window is on another desktop only if none of its Spaces is being shown. Apps that hide a window
+    /// instead of closing it (Gemini) leave it attached to the Space that is still visible: that window is just hidden.
+    /// With no visible Spaces known, any Space counts (the old, safe behavior: never quit by mistake).
+    static func isOnOtherSpace(windowSpaces: [Int], visible: Set<Int>) -> Bool {
+        guard !windowSpaces.isEmpty else { return false }
+        return visible.isEmpty || visible.isDisjoint(with: windowSpaces)
     }
 
     /// True when `pid` has a normal, reasonably sized window currently on screen (any display).
@@ -47,18 +65,19 @@ nonisolated enum WindowSpaces {
         }
     }
 
-    /// True when `pid` has a normal, reasonably sized window that is not on screen but lives on some Space,
-    /// i.e. a window on another desktop.
+    /// True when `pid` has a normal, reasonably sized window that is not on screen but lives on a Space that no display
+    /// is showing, i.e. a window on another desktop.
     static func hasWindowOnOtherSpace(pid: pid_t) -> Bool {
         guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
         else { return false }
+        let visible = visibleSpaces()
         return list.contains { w in
             guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
                   (w[kCGWindowIsOnscreen as String] as? Bool) != true,
                   let id = w[kCGWindowNumber as String] as? CGWindowID,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat],
                   (b["Width"] ?? 0) >= 100, (b["Height"] ?? 0) >= 100 else { return false }
-            return !spaces(of: id).isEmpty
+            return isOnOtherSpace(windowSpaces: spaces(of: id), visible: visible)
         }
     }
 }

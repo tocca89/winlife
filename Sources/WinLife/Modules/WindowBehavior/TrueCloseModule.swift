@@ -150,12 +150,15 @@ final class TrueCloseModule: WinLifeModule {
         checks[pid]?.cancel()
         let raw = UserDefaults.standard.object(forKey: Self.delayKey) as? Double ?? Self.defaultDelay
         let delay = min(5, max(0, raw))
-        let work = DispatchWorkItem { [weak self] in self?.evaluate(pid) }
+        // Hidden-ness is read when the window closes, not after the delay: some apps (Gemini) hide themselves right
+        // after their last window closes, which must not count as the user hiding them with ⌘H.
+        let hiddenAtClose = NSRunningApplication(processIdentifier: pid)?.isHidden ?? false
+        let work = DispatchWorkItem { [weak self] in self?.evaluate(pid, hiddenAtClose: hiddenAtClose) }
         checks[pid] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func evaluate(_ pid: pid_t) {
+    private func evaluate(_ pid: pid_t, hiddenAtClose: Bool) {
         checks[pid] = nil
         guard let w = watches[pid], let app = NSRunningApplication(processIdentifier: pid) else { return }
         let excluded = Self.excluded
@@ -171,9 +174,9 @@ final class TrueCloseModule: WinLifeModule {
         // Menu bar apps (Cap, Loom, Shottr…) live on with no windows: an icon in the menu bar, or a floating panel
         // (camera bubble, recording controls) that the layer-0 window check above doesn't see.
         let menuBarPresence = AXMenuBarExtras.hasStatusItem(pid: pid) || WindowSpaces.hasVisibleFloatingWindow(pid: pid)
-        Log.write("trueClose: \(app.bundleIdentifier ?? String(pid)) AX=\(windows.map { String($0.count) } ?? "?") visibili=\(onScreen) ridotte=\(minimized) altraScrivania=\(otherSpace) barraMenu=\(menuBarPresence) standard=\(w.hadStandardWindow)")
+        Log.write("trueClose: \(app.bundleIdentifier ?? String(pid)) AX=\(windows.map { String($0.count) } ?? "?") visibili=\(onScreen) ridotte=\(minimized) altraScrivania=\(otherSpace) barraMenu=\(menuBarPresence) nascostaAllaChiusura=\(hiddenAtClose) nascostaOra=\(app.isHidden) standard=\(w.hadStandardWindow)")
         guard TrueCloseLogic.shouldQuit(windowCount: count, hadStandardWindow: w.hadStandardWindow, bundleID: app.bundleIdentifier,
-                                        excluded: excluded, isHidden: app.isHidden, isTerminated: app.isTerminated,
+                                        excluded: excluded, isHidden: hiddenAtClose, isTerminated: app.isTerminated,
                                         ownBundleID: Bundle.main.bundleIdentifier, hasMenuBarPresence: menuBarPresence) else { return }
         w.hadStandardWindow = false // asked once; a new standard window re-arms it
         Log.write("trueClose: chiudo \(app.bundleIdentifier ?? String(pid))")

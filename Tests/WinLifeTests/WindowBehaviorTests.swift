@@ -24,3 +24,9 @@ private func quit(count: Int? = 0, had: Bool = true, id: String? = "com.foo.app"
     #expect(!TrueCloseLogic.defaultExcluded.contains("com.apple.Terminal"))
 }
 @Test func parsesExclusionList() { #expect(TrueCloseLogic.parse(" a \n\nb\n") == ["a", "b"]) }
+
+// Off-screen window on a Space: another desktop only when no display shows that Space.
+@Test func hiddenWindowOnVisibleSpaceIsNotOtherSpace() { #expect(!WindowSpaces.isOnOtherSpace(windowSpaces: [5], visible: [5, 137])) }
+@Test func windowOnUnshownSpaceIsOtherSpace() { #expect(WindowSpaces.isOnOtherSpace(windowSpaces: [9], visible: [5, 137])) }
+@Test func windowOnNoSpaceIsNotOtherSpace() { #expect(!WindowSpaces.isOnOtherSpace(windowSpaces: [], visible: [5])) }
+@Test func unknownVisibleSpacesKeepsOldBehavior() { #expect(WindowSpaces.isOnOtherSpace(windowSpaces: [5], visible: [])) }
